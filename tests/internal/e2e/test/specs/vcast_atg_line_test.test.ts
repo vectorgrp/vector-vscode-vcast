@@ -1099,16 +1099,50 @@ describe("vTypeCheck VS Code Extension", () => {
         { timeout: GENERATE_TIMEOUT, interval: 3000 }
       );
     } catch {
-      const out = (await outputView.getText()).toString();
       console.log("=== ATG generation output (tail) ===");
-      console.log(out.split(/\r?\n/).slice(-80).join("\n"));
+      console.log((await outputView.getText()).slice(-80).join("\n"));
       console.log("=== end ATG generation output ===");
+
+      // Tell a test that never reached the environment from one that is
+      // there but that the Testing view does not show.
+      let inEnvironment = false;
+      try {
+        const testNames = [
+          ...(await exportTestScript()).matchAll(/^TEST\.NAME:(.*)$/gm),
+        ].map((match) => match[1].trim());
+        inEnvironment = testNames.some((name) => pattern.test(name));
+        console.log(`Tests in ${ENV_NAME}: ${testNames.join(", ")}`);
+      } catch (error) {
+        console.log(`Could not export the tests of ${ENV_NAME}: ${error}`);
+      }
+      console.log("=== Rows of the Testing view ===");
+      console.log((await sideBarTreeRows()).join("\n"));
+      console.log("=== end rows of the Testing view ===");
+
       throw new Error(
-        `no generated test matching ${pattern} appeared (see output above)`
+        inEnvironment
+          ? `the test matching ${pattern} is in ${ENV_NAME}, but the Testing view does not show it under ${functionName} (see output above)`
+          : `no generated test matching ${pattern} appeared (see output above)`
       );
     }
 
     return handle as CustomTreeItem;
+  }
+
+  /** The rows the side bar tree renders at the moment, indented by level. */
+  async function sideBarTreeRows(): Promise<string[]> {
+    return browser.execute(() =>
+      Array.from(document.querySelectorAll(".sidebar .monaco-list-row"))
+        .sort(
+          (a, b) =>
+            Number(a.getAttribute("data-index")) -
+            Number(b.getAttribute("data-index"))
+        )
+        .map((row) => {
+          const level = Number(row.getAttribute("aria-level") ?? 1);
+          return `${"  ".repeat(level - 1)}${(row.textContent ?? "").trim()}`;
+        })
+    );
   }
 
   async function findLineTest(

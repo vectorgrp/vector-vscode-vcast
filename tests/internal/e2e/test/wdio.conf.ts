@@ -2,7 +2,7 @@
 // if running on vistr server
 import path from "node:path";
 import { URL } from "node:url";
-import { exec, spawn } from "node:child_process";
+import { exec, execSync, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
@@ -81,6 +81,43 @@ const proxyObject: ProxyObject = {
 };
 const groupName =
   process.env.RUN_BY_GROUP === "True" ? process.env.RUN_GROUP_NAME : null;
+
+// Every spec starts with these two tests, which only bring up VS Code and the
+// extension. On the CI runners VS Code sometimes stalls there, and without a
+// limit of their own the test sits until the 20 minute mocha timeout. Their
+// waits are bounded by TIMEOUT (240 s) each, so 5 minutes is enough for a
+// start-up that is going to finish.
+const START_UP_TESTS = new Set([
+  "test 1: should be able to load VS Code",
+  "should activate vcastAdapter",
+]);
+const START_UP_TIMEOUT = 300_000;
+
+// On the CI runners VS Code sometimes stops responding or loses its window,
+// so far always while it starts up for a spec. To find out why, this prints
+// what the runner looks like before each spec starts and when a test fails:
+// the load of the host, the shared memory Chromium draws on (/dev/shm, small
+// in a container unless it is sized), the memory, the five busiest processes
+// and every process of VS Code and VectorCAST (before a spec starts those are
+// left over from the spec before).
+function printRunnerState(when: string) {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    console.log(
+      execSync(
+        `echo "Runner state ${when}: load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ` +
+          "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
+          "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
+          "awk 'NR <= 6 || $7 ~ /^(code|chromedriver|clicast|vpython|python|atg|Xvfb)/'",
+        { encoding: "utf8", timeout: 10_000 }
+      ).trimEnd()
+    );
+  } catch (error) {
+    console.log(`Could not read the state of the runner: ${error}`);
+  }
+}
 
 export const config: Options.Testrunner = {
   //
@@ -496,22 +533,25 @@ export const config: Options.Testrunner = {
 
       let vcastRoot = await getVcastRoot();
       const toolVersion = await getToolVersion();
-      let coded_mock_different_env_version: string;
-      if (toolVersion == 26) {
-        coded_mock_different_env_version = "2026sp1";
-      } else if (toolVersion == 25) {
-        coded_mock_different_env_version = "2025sp0";
-      } else {
-        coded_mock_different_env_version = "2024sp1";
-      }
+      // Per major version: the release that builds the environment for
+      // coded_mock_different_env, and the release that opens it in the end.
+      // A major version without an entry (27 has a single release so far)
+      // stays on the release under test; opening its environment with an
+      // older major version fails.
+      const releasesByVersion: Record<
+        number,
+        { buildWith: string; switchTo: string }
+      > = {
+        24: { buildWith: "2024sp1", switchTo: "2024sp4" },
+        25: { buildWith: "2025sp0", switchTo: "2025sp1" },
+        26: { buildWith: "2026sp1", switchTo: "2026sp1" },
+      };
+      const releases = releasesByVersion[toolVersion];
 
       // Look up what testing group called this function (coded_mock_different_env or import_coded_test) and
       // and set the required releases accordingly
-      if (process.env.SWITCH_ENV_AT_THE_END) {
-        process.env.VECTORCAST_DIR = path.join(
-          vcastRoot,
-          coded_mock_different_env_version
-        );
+      if (process.env.SWITCH_ENV_AT_THE_END && releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.buildWith);
 
         // Because we remove release from path in the setup --> Add the old version to PATH
         const currentPath = process.env.PATH || "";
@@ -607,12 +647,8 @@ TEST.END`;
       await executeCommand(setEnviro);
       await executeCommand(runTest);
 
-      if (toolVersion == 26) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2026sp1");
-      } else if (toolVersion == 25) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2025sp1");
-      } else {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2024sp4");
+      if (releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.switchTo);
       }
     }
 
@@ -1176,8 +1212,9 @@ ENVIRO.END
    * @param {Array.<String>} specs List of spec file paths that are to be run
    * @param {String} cid worker id (e.g. 0-0)
    */
-  // beforeSession: function (config, capabilities, specs, cid) {
-  // },
+  beforeSession(config, capabilities, specs, cid) {
+    printRunnerState("before the spec starts");
+  },
   /**
    * Gets executed before test execution begins. At this point you can access to all global
    * variables like `browser`. It is the perfect place to define custom commands.
@@ -1204,8 +1241,11 @@ ENVIRO.END
   /**
    * Function to be executed before a test (in Mocha/Jasmine) starts.
    */
-  // beforeTest: function (test, context) {
-  // },
+  beforeTest(test, context) {
+    if (START_UP_TESTS.has(test.title)) {
+      context.timeout(START_UP_TIMEOUT);
+    }
+  },
   /**
    * Hook that gets executed _before_ a hook within the suite starts (e.g. runs before calling
    * beforeEach in Mocha)
@@ -1237,6 +1277,7 @@ ENVIRO.END
 
     // Take a screenshot anytime a test fails and throws an error
     if (error) {
+      printRunnerState(`when "${test.title}" failed`);
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;
       const filename = `error in test ${testID} ${test.title}.png`;

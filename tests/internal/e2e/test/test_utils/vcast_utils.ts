@@ -544,6 +544,20 @@ export async function validateGeneratedTestScriptContent(
   expectedTestCode: string,
   envName: string
 ) {
+  expect(
+    await getMissingTestDirectives(testHandle, expectedTestCode, envName)
+  ).toEqual([]);
+}
+
+/**
+ * Opens the test script of a generated test and returns the expected TEST.*
+ * lines that are not in it (none when the test is as expected).
+ */
+export async function getMissingTestDirectives(
+  testHandle: TreeItem,
+  expectedTestCode: string,
+  envName: string
+): Promise<string[]> {
   await testHandle.select();
   const contextMenu = await testHandle.openContextMenu();
   await contextMenu.select("VectorCAST");
@@ -604,9 +618,9 @@ export async function validateGeneratedTestScriptContent(
 
   await editorView.closeAllEditors();
 
-  for (const line of expectedTestDirectives) {
-    expect(genTestDirectives.includes(line)).toBe(true);
-  }
+  return expectedTestDirectives.filter(
+    (line) => !genTestDirectives.includes(line)
+  );
 }
 
 export async function deleteAllTestsForEnv(envName: string) {
@@ -776,6 +790,9 @@ export async function generateAndValidateAllTestsFor(
 
   const vcastTestingViewContent = await getViewContent("Testing");
   const expectedTests = await getAllExpectedTests(testGenMethod);
+  // Every test is compared before the differences fail the run, so that one
+  // run shows all of them (a new VectorCAST release tends to change several).
+  const differences: string[] = [];
   for (const [unitName, functions] of Object.entries(expectedTests[envName])) {
     for (const [functionName, tests] of Object.entries(functions)) {
       if (!tests) continue;
@@ -812,11 +829,16 @@ export async function generateAndValidateAllTestsFor(
                 functionName,
                 testName
               );
-              await validateGeneratedTestScriptContent(
+              const missingDirectives = await getMissingTestDirectives(
                 testHandle,
                 expectedTestCode,
                 envName
               );
+              if (missingDirectives.length > 0) {
+                differences.push(
+                  `${unitName} / ${functionName} / ${testName}:\n  ${missingDirectives.join("\n  ")}`
+                );
+              }
               break;
             } else {
               throw `Test handle not found for ${envName}:${unitName}:${functionName}:${testName}`;
@@ -829,6 +851,12 @@ export async function generateAndValidateAllTestsFor(
         }
       }
     }
+  }
+
+  if (differences.length > 0) {
+    throw new Error(
+      `${differences.length} generated test(s) of ${envName} lack expected lines:\n${differences.join("\n")}`
+    );
   }
 }
 
