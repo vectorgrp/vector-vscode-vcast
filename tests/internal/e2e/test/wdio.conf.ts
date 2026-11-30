@@ -119,6 +119,103 @@ function printRunnerState(when: string) {
   }
 }
 
+// The WebDriver commands of the running test: how often each one was sent and
+// the last ones, printed when the test fails. A test that sits until its
+// timeout while VS Code is alive is going round in a loop, and this shows
+// which one.
+const commandCounts = new Map<string, number>();
+const lastCommands: Array<{ time: string; text: string; times: number }> = [];
+const LAST_COMMANDS = 40;
+// Only selectors are printed. Other arguments can be text that is typed in,
+// an API key for one.
+const SELECTOR_COMMANDS = new Set([
+  "$",
+  "$$",
+  "findElement",
+  "findElements",
+  "findElementFromElement",
+  "findElementsFromElement",
+]);
+
+function recordCommand(commandName: string, args: unknown[], error?: Error) {
+  commandCounts.set(commandName, (commandCounts.get(commandName) ?? 0) + 1);
+  const selector = SELECTOR_COMMANDS.has(commandName)
+    ? ` ${JSON.stringify(args)?.slice(0, 120)}`
+    : "";
+  const failure = error
+    ? ` -> ${String(error.message).split("\n")[0].slice(0, 160)}`
+    : "";
+  const text = `${commandName}${selector}${failure}`;
+  const last = lastCommands.at(-1);
+  if (last?.text === text) {
+    last.times++;
+    return;
+  }
+  lastCommands.push({
+    time: new Date().toISOString().slice(11, 23),
+    text,
+    times: 1,
+  });
+  if (lastCommands.length > LAST_COMMANDS) {
+    lastCommands.shift();
+  }
+}
+
+// What the VS Code window shows when a test fails: whether it has the focus,
+// what is focused, and any quick input, dialog or notification that is open.
+// Text typed into fields is not part of it.
+async function printWorkbenchState() {
+  try {
+    const state = await browser.execute(() => {
+      const text = (element: Element | null) =>
+        (element?.textContent ?? "").trim().slice(0, 200);
+      const shown = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (element) => element.offsetParent !== null
+        );
+      const active = document.activeElement;
+      return {
+        title: document.title,
+        hasFocus: document.hasFocus(),
+        visibility: document.visibilityState,
+        activeElement: active
+          ? `${active.tagName} class="${active.className}" aria-label="${
+              active.getAttribute("aria-label") ?? ""
+            }"`.slice(0, 200)
+          : "none",
+        quickInput: shown(".quick-input-widget").map(text),
+        dialogs: shown(".monaco-dialog-box").map(text),
+        notifications: shown(".notification-toast").map(text),
+        selectBoxes: Array.from(document.querySelectorAll("select")).map(
+          (select) =>
+            `title="${select.title}" options=${select.options.length} shown=${
+              select.offsetParent !== null
+            }`
+        ),
+      };
+    });
+    console.log(`Workbench state: ${JSON.stringify(state, null, 2)}`);
+  } catch (error) {
+    console.log(`Could not read the workbench state: ${error}`);
+  }
+}
+
+function printCommands() {
+  const counts = [...commandCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name}: ${count}`)
+    .join(", ");
+  console.log(`WebDriver commands of the failed test: ${counts}`);
+  console.log(
+    `The last ones:\n${lastCommands
+      .map(
+        ({ time, text, times }) =>
+          `${time} ${text}${times > 1 ? ` (x${times})` : ""}`
+      )
+      .join("\n")}`
+  );
+}
+
 export const config: Options.Testrunner = {
   //
   // ====================
@@ -1242,6 +1339,8 @@ ENVIRO.END
    * Function to be executed before a test (in Mocha/Jasmine) starts.
    */
   beforeTest(test, context) {
+    commandCounts.clear();
+    lastCommands.length = 0;
     if (START_UP_TESTS.has(test.title)) {
       context.timeout(START_UP_TIMEOUT);
     }
@@ -1278,6 +1377,8 @@ ENVIRO.END
     // Take a screenshot anytime a test fails and throws an error
     if (error) {
       printRunnerState(`when "${test.title}" failed`);
+      printCommands();
+      await printWorkbenchState();
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;
       const filename = `error in test ${testID} ${test.title}.png`;
@@ -1298,8 +1399,9 @@ ENVIRO.END
    * @param {Number} result 0 - command success, 1 - command error
    * @param {Object} error error object if any
    */
-  // afterCommand: function (commandName, args, result, error) {
-  // },
+  afterCommand(commandName, args, result, error) {
+    recordCommand(commandName, args, error);
+  },
   /**
    * Gets executed after all tests are done. You still have access to all global variables from
    * the test.
