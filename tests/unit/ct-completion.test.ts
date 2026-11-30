@@ -134,7 +134,8 @@ void vmock_unit_bar_enable_disable(vunit::MockSession &vmock_session, bool enabl
 
 // The spacing inside the generated mock is up to VectorCAST as well, so the
 // label is compared with every run of whitespace collapsed to one space.
-const collapseWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
+const collapseWhitespace = (text: string) =>
+  text.replaceAll(/\s+/g, " ").trim();
 
 const vmockUnitExpected = [
   {
