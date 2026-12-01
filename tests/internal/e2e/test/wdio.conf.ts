@@ -3,7 +3,7 @@
 import path from "node:path";
 import { URL } from "node:url";
 import { exec, execSync, spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
   type ProxyTypes,
@@ -98,8 +98,11 @@ const START_UP_TIMEOUT = 300_000;
 // what the runner looks like before each spec starts and when a test fails:
 // the load of the host, the shared memory Chromium draws on (/dev/shm, small
 // in a container unless it is sized), the memory, the five busiest processes
-// and every process of VS Code and VectorCAST (before a spec starts those are
-// left over from the spec before).
+// and every process of VS Code, VectorCAST and Reqs2X (before a spec starts
+// those are left over from the spec before). For the tools the whole command
+// follows, which tells the call one of them is waiting in.
+const TOOL_PROCESSES =
+  "clicast|vpython|manage|atg|reqs2|code2reqs|tests2check|llm2check";
 function printRunnerState(when: string) {
   if (process.platform === "win32") {
     return;
@@ -110,7 +113,10 @@ function printRunnerState(when: string) {
         `echo "Runner state ${when}: load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ` +
           "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
           "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
-          "awk 'NR <= 6 || $7 ~ /^(code|chromedriver|clicast|vpython|python|atg|Xvfb)/'",
+          `awk 'NR <= 6 || $7 ~ /^(code|chromedriver|Xvfb|python|${TOOL_PROCESSES})/'; ` +
+          "ps -eo pid,args | " +
+          `awk '{ n = split($2, name, "/") } name[n] ~ /^(${TOOL_PROCESSES})/' | ` +
+          "cut -c1-240",
         { encoding: "utf8", timeout: 10_000 }
       ).trimEnd()
     );
@@ -185,7 +191,8 @@ async function printWorkbenchState() {
           : "none",
         quickInput: shown(".quick-input-widget").map(text),
         dialogs: shown(".monaco-dialog-box").map(text),
-        notifications: shown(".notification-toast").map(text),
+        // Both the ones popping up and the ones in the notification center.
+        notifications: shown(".notification-list-item").map(text),
         selectBoxes: Array.from(document.querySelectorAll("select")).map(
           (select) =>
             `title="${select.title}" options=${select.options.length} shown=${
@@ -195,8 +202,99 @@ async function printWorkbenchState() {
       };
     });
     console.log(`Workbench state: ${JSON.stringify(state, null, 2)}`);
+
+    // A notification that popped up and was not answered disappears after a
+    // few seconds, but stays in the notification center, and an extension that
+    // asked a question with it keeps waiting. Opening the center lists those,
+    // and puts them on the screenshot that is taken next.
+    await browser.executeWorkbench(async (vscode) => {
+      await vscode.commands.executeCommand("notifications.showList");
+    });
+    await browser.pause(500);
+    const waiting = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".notifications-center .notification-list-item"
+        )
+      ).map((item) => (item.textContent ?? "").trim().slice(0, 300))
+    );
+    console.log(
+      `Notifications in the notification center: ${JSON.stringify(waiting, null, 2)}`
+    );
   } catch (error) {
     console.log(`Could not read the workbench state: ${error}`);
+  }
+}
+
+// What the extension did before a test failed. VS Code keeps every output
+// channel of an extension as a file in its log folder. The extension's own
+// channel lists each command it ran (verbose logging is on for the tests), and
+// the Reqs2X channel holds what the Reqs2X tools printed. The output view is
+// not read for this: it only shows the channel that is selected. The log of
+// the data server, when it runs, is in the workspace.
+const OUTPUT_CHANNEL_LINES = 80;
+const lastLines = (text: string, secrets: string[]) => {
+  let shownText = text;
+  for (const secret of secrets) {
+    shownText = shownText.split(secret).join("***");
+  }
+  const lines = shownText.trimEnd().split("\n");
+  return (
+    `${lines.length} lines, the last ones:\n` +
+    lines
+      .slice(-OUTPUT_CHANNEL_LINES)
+      .map((line) => line.slice(0, 300))
+      .join("\n")
+  );
+};
+async function printOutputChannels() {
+  // The credentials of the LLM provider must not get into the log.
+  const secrets = [
+    process.env.OPENAI_API_KEY,
+    process.env.AZURE_BASE_URL,
+  ].filter((secret) => secret && secret.length > 4);
+  try {
+    const serverLog = await readFile(
+      path.join(__dirname, "vcastTutorial", "vcastDataServer.log"),
+      "utf8"
+    );
+    console.log(`Log of the data server, ${lastLines(serverLog, secrets)}`);
+  } catch {
+    // The data server did not run.
+  }
+  try {
+    const chromeOptions = (
+      browser.requestedCapabilities as Record<string, { args?: string[] }>
+    )["goog:chromeOptions"];
+    const userDataDirOption = "--user-data-dir=";
+    const userDataDir = chromeOptions?.args
+      ?.find((argument) => argument.startsWith(userDataDirOption))
+      ?.slice(userDataDirOption.length);
+    if (!userDataDir) {
+      console.log("Could not find the log folder of VS Code");
+      return;
+    }
+    const logDir = path.join(userDataDir, "logs");
+    for (const session of await readdir(logDir)) {
+      const extensionHostDir = path.join(logDir, session, "window1", "exthost");
+      for (const folder of await readdir(extensionHostDir)) {
+        if (!folder.startsWith("output_logging_")) {
+          continue;
+        }
+        for (const file of await readdir(path.join(extensionHostDir, folder))) {
+          if (!file.includes("VectorCAST")) {
+            continue;
+          }
+          const text = await readFile(
+            path.join(extensionHostDir, folder, file),
+            "utf8"
+          );
+          console.log(`Output channel "${file}", ${lastLines(text, secrets)}`);
+        }
+      }
+    }
+  } catch (error) {
+    console.log(`Could not read the output channels: ${error}`);
   }
 }
 
@@ -1443,6 +1541,7 @@ ENVIRO.END
       printRunnerState(`when "${test.title}" failed`);
       printCommands();
       await printWorkbenchState();
+      await printOutputChannels();
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;
       const filename = `error in test ${testID} ${test.title}.png`;
