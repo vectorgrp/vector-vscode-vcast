@@ -2,7 +2,7 @@
 // if running on vistr server
 import path from "node:path";
 import { URL } from "node:url";
-import { exec, spawn } from "node:child_process";
+import { exec, execSync, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
@@ -81,6 +81,203 @@ const proxyObject: ProxyObject = {
 };
 const groupName =
   process.env.RUN_BY_GROUP === "True" ? process.env.RUN_GROUP_NAME : null;
+
+// Every spec starts with these two tests, which only bring up VS Code and the
+// extension. On the CI runners VS Code sometimes stalls there, and without a
+// limit of their own the test sits until the 20 minute mocha timeout. Their
+// waits are bounded by TIMEOUT (240 s) each, so 5 minutes is enough for a
+// start-up that is going to finish.
+const START_UP_TESTS = new Set([
+  "test 1: should be able to load VS Code",
+  "should activate vcastAdapter",
+]);
+const START_UP_TIMEOUT = 300_000;
+
+// On the CI runners VS Code sometimes stops responding or loses its window,
+// so far always while it starts up for a spec. To find out why, this prints
+// what the runner looks like before each spec starts and when a test fails:
+// the load of the host, the shared memory Chromium draws on (/dev/shm, small
+// in a container unless it is sized), the memory, the five busiest processes
+// and every process of VS Code and VectorCAST (before a spec starts those are
+// left over from the spec before).
+function printRunnerState(when: string) {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    console.log(
+      execSync(
+        `echo "Runner state ${when}: load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ` +
+          "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
+          "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
+          "awk 'NR <= 6 || $7 ~ /^(code|chromedriver|clicast|vpython|python|atg|Xvfb)/'",
+        { encoding: "utf8", timeout: 10_000 }
+      ).trimEnd()
+    );
+  } catch (error) {
+    console.log(`Could not read the state of the runner: ${error}`);
+  }
+}
+
+// The WebDriver commands of the running test: how often each one was sent and
+// the last ones, printed when the test fails. A test that sits until its
+// timeout while VS Code is alive is going round in a loop, and this shows
+// which one.
+const commandCounts = new Map<string, number>();
+const lastCommands: Array<{ time: string; text: string; times: number }> = [];
+const LAST_COMMANDS = 40;
+// Only selectors are printed. Other arguments can be text that is typed in,
+// an API key for one.
+const SELECTOR_COMMANDS = new Set([
+  "$",
+  "$$",
+  "findElement",
+  "findElements",
+  "findElementFromElement",
+  "findElementsFromElement",
+]);
+
+function recordCommand(commandName: string, args: unknown[], error?: Error) {
+  commandCounts.set(commandName, (commandCounts.get(commandName) ?? 0) + 1);
+  const selector = SELECTOR_COMMANDS.has(commandName)
+    ? ` ${JSON.stringify(args)?.slice(0, 120)}`
+    : "";
+  const failure = error
+    ? ` -> ${String(error.message).split("\n")[0].slice(0, 160)}`
+    : "";
+  const text = `${commandName}${selector}${failure}`;
+  const last = lastCommands.at(-1);
+  if (last?.text === text) {
+    last.times++;
+    return;
+  }
+  lastCommands.push({
+    time: new Date().toISOString().slice(11, 23),
+    text,
+    times: 1,
+  });
+  if (lastCommands.length > LAST_COMMANDS) {
+    lastCommands.shift();
+  }
+}
+
+// What the VS Code window shows when a test fails: whether it has the focus,
+// what is focused, and any quick input, dialog or notification that is open.
+// Text typed into fields is not part of it.
+async function printWorkbenchState() {
+  try {
+    const state = await browser.execute(() => {
+      const text = (element: Element | null) =>
+        (element?.textContent ?? "").trim().slice(0, 200);
+      const shown = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (element) => element.offsetParent !== null
+        );
+      const active = document.activeElement;
+      return {
+        title: document.title,
+        hasFocus: document.hasFocus(),
+        visibility: document.visibilityState,
+        activeElement: active
+          ? `${active.tagName} class="${active.className}" aria-label="${
+              active.getAttribute("aria-label") ?? ""
+            }"`.slice(0, 200)
+          : "none",
+        quickInput: shown(".quick-input-widget").map(text),
+        dialogs: shown(".monaco-dialog-box").map(text),
+        notifications: shown(".notification-toast").map(text),
+        selectBoxes: Array.from(document.querySelectorAll("select")).map(
+          (select) =>
+            `title="${select.title}" options=${select.options.length} shown=${
+              select.offsetParent !== null
+            }`
+        ),
+      };
+    });
+    console.log(`Workbench state: ${JSON.stringify(state, null, 2)}`);
+  } catch (error) {
+    console.log(`Could not read the workbench state: ${error}`);
+  }
+}
+
+function printCommands() {
+  const counts = [...commandCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name}: ${count}`)
+    .join(", ");
+  console.log(`WebDriver commands of the failed test: ${counts}`);
+  console.log(
+    `The last ones:\n${lastCommands
+      .map(
+        ({ time, text, times }) =>
+          `${time} ${text}${times > 1 ? ` (x${times})` : ""}`
+      )
+      .join("\n")}`
+  );
+}
+
+// Fixes a defect of webdriverio 8.21.0 in the installed package, before the
+// first spec starts. It does nothing when the fix is already in place.
+//
+// The defect: all elements that one `$$` call returns share the object that
+// holds their commands, and creating an element wraps every command in it once
+// more. The n-th element of a list so ends up with n retry layers around each
+// command. When such an element has gone stale (VS Code rebuilt the list), each
+// layer looks the element up again and retries, and the retry of the protocol
+// command still carries the old element id. Reading one attribute then takes
+// 2^n look-ups: 30 ms for the first element of a list, 30 s for the tenth and
+// hours for the seventeenth.
+//
+// That is what stalled e2e jobs at random: wdio-vscode-service reads the output
+// channels and the rows of a tree through `$$`, and VS Code rebuilds those
+// lists whenever a channel is added or the tree is refreshed. A test that was
+// reading the list at that moment sat until its timeout, most often in "should
+// activate vcastAdapter" of a spec that starts with an environment in the
+// workspace, where the extension adds its channels while the test reads them.
+//
+// The fix gives every element of a list its own copy of the command
+// descriptors, so each command is wrapped once, as for an element from `$`.
+async function fixStaleElementRetries() {
+  const packageDir = path.join(__dirname, "..", "node_modules", "webdriverio");
+  const file = path.join(packageDir, "build", "utils", "getElementObject.js");
+  const marker = "// fixed by fixStaleElementRetries in wdio.conf.ts";
+  const original = /^ {8}\}, propertiesObject\);$/m;
+  const fixed =
+    "        }, Object.fromEntries(Object.entries(propertiesObject).map(" +
+    `([name, descriptor]) => [name, { ...descriptor }]))); ${marker}`;
+
+  // Without the fix the tests stall at random again, so the run is stopped
+  // here. An error thrown from onPrepare would only be written to
+  // trace/wdio.log and the tests would start anyway.
+  const stopRun = (reason: string): never => {
+    console.error(`fixStaleElementRetries: ${reason}`);
+    process.exit(1);
+  };
+
+  let source: string;
+  let version: string;
+  try {
+    source = await readFile(file, "utf8");
+    version = JSON.parse(
+      await readFile(path.join(packageDir, "package.json"), "utf8")
+    ).version;
+  } catch (error) {
+    return stopRun(`cannot read the installed webdriverio: ${error}`);
+  }
+  if (source.includes(marker)) {
+    return;
+  }
+  if (!original.test(source)) {
+    return stopRun(
+      `webdriverio ${version} does not have the code this fix is written for ` +
+        "(8.21.0). Check whether the elements of a `$$` result still share " +
+        "their command descriptors (getElements in " +
+        "build/utils/getElementObject.js) and adapt or remove the fix."
+    );
+  }
+  await writeFile(file, source.replace(original, fixed));
+  console.log(`Fixed the stale element retries of webdriverio ${version}`);
+}
 
 export const config: Options.Testrunner = {
   //
@@ -316,6 +513,8 @@ export const config: Options.Testrunner = {
    * @param {Array.<Object>} capabilities list of capabilities details
    */
   async onPrepare(config, capabilities) {
+    await fixStaleElementRetries();
+
     let vectorcastDir: string;
     let clicastExecutablePath: string;
     let testInputEnvPath: string;
@@ -495,22 +694,25 @@ export const config: Options.Testrunner = {
 
       let vcastRoot = await getVcastRoot();
       const toolVersion = await getToolVersion();
-      let coded_mock_different_env_version: string;
-      if (toolVersion == 26) {
-        coded_mock_different_env_version = "2026sp1";
-      } else if (toolVersion == 25) {
-        coded_mock_different_env_version = "2025sp0";
-      } else {
-        coded_mock_different_env_version = "2024sp1";
-      }
+      // Per major version: the release that builds the environment for
+      // coded_mock_different_env, and the release that opens it in the end.
+      // A major version without an entry (27 has a single release so far)
+      // stays on the release under test; opening its environment with an
+      // older major version fails.
+      const releasesByVersion: Record<
+        number,
+        { buildWith: string; switchTo: string }
+      > = {
+        24: { buildWith: "2024sp1", switchTo: "2024sp4" },
+        25: { buildWith: "2025sp0", switchTo: "2025sp1" },
+        26: { buildWith: "2026sp1", switchTo: "2026sp1" },
+      };
+      const releases = releasesByVersion[toolVersion];
 
       // Look up what testing group called this function (coded_mock_different_env or import_coded_test) and
       // and set the required releases accordingly
-      if (process.env.SWITCH_ENV_AT_THE_END) {
-        process.env.VECTORCAST_DIR = path.join(
-          vcastRoot,
-          coded_mock_different_env_version
-        );
+      if (process.env.SWITCH_ENV_AT_THE_END && releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.buildWith);
 
         // Because we remove release from path in the setup --> Add the old version to PATH
         const currentPath = process.env.PATH || "";
@@ -606,12 +808,8 @@ TEST.END`;
       await executeCommand(setEnviro);
       await executeCommand(runTest);
 
-      if (toolVersion == 26) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2026sp1");
-      } else if (toolVersion == 25) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2025sp1");
-      } else {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2024sp4");
+      if (releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.switchTo);
       }
     }
 
@@ -1175,8 +1373,9 @@ ENVIRO.END
    * @param {Array.<String>} specs List of spec file paths that are to be run
    * @param {String} cid worker id (e.g. 0-0)
    */
-  // beforeSession: function (config, capabilities, specs, cid) {
-  // },
+  beforeSession(config, capabilities, specs, cid) {
+    printRunnerState("before the spec starts");
+  },
   /**
    * Gets executed before test execution begins. At this point you can access to all global
    * variables like `browser`. It is the perfect place to define custom commands.
@@ -1203,8 +1402,13 @@ ENVIRO.END
   /**
    * Function to be executed before a test (in Mocha/Jasmine) starts.
    */
-  // beforeTest: function (test, context) {
-  // },
+  beforeTest(test, context) {
+    commandCounts.clear();
+    lastCommands.length = 0;
+    if (START_UP_TESTS.has(test.title)) {
+      context.timeout(START_UP_TIMEOUT);
+    }
+  },
   /**
    * Hook that gets executed _before_ a hook within the suite starts (e.g. runs before calling
    * beforeEach in Mocha)
@@ -1236,6 +1440,9 @@ ENVIRO.END
 
     // Take a screenshot anytime a test fails and throws an error
     if (error) {
+      printRunnerState(`when "${test.title}" failed`);
+      printCommands();
+      await printWorkbenchState();
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;
       const filename = `error in test ${testID} ${test.title}.png`;
@@ -1256,8 +1463,9 @@ ENVIRO.END
    * @param {Number} result 0 - command success, 1 - command error
    * @param {Object} error error object if any
    */
-  // afterCommand: function (commandName, args, result, error) {
-  // },
+  afterCommand(commandName, args, result, error) {
+    recordCommand(commandName, args, error);
+  },
   /**
    * Gets executed after all tests are done. You still have access to all global variables from
    * the test.

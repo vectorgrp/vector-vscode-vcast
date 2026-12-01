@@ -401,6 +401,9 @@ describe("vTypeCheck VS Code Extension", () => {
     const candidateLines = [58, 62, 63, 67];
 
     for (const coverage of Object.keys(expectedGutters)) {
+      // One line per step, so that a run that stalls shows where it stopped.
+      console.log(`[ada gutter] ${coverage}: rebuilding the environment`);
+
       // Focus the Explorer view BEFORE touching Settings (mirrors the C/C++
       // mcdc spec). This is essential: if the Testing pane stays focused while
       // we search Settings, the settings-search text ("Coverage Kind") leaks
@@ -483,6 +486,7 @@ describe("vTypeCheck VS Code Extension", () => {
       // The extension repopulates the test pane after the rebuild (confirmed
       // via the updateTestsForEnvironment trace); getViewContent re-activates
       // the Testing view, so the env/units are found directly.
+      console.log(`[ada gutter] ${coverage}: inserting basis path tests`);
       await insertAndRunAdaBasisPaths(
         bottomBar,
         "MANAGER",
@@ -491,6 +495,7 @@ describe("vTypeCheck VS Code Extension", () => {
 
       // Delete one basis-path test so that a partially covered branch appears
       // (3 basis paths are generated for the Ada subprogram).
+      console.log(`[ada gutter] ${coverage}: deleting BASIS-PATH-002`);
       await deleteGeneratedTest(
         "MANAGER",
         "ADD_INCLUDED_DESSERT",
@@ -504,6 +509,7 @@ describe("vTypeCheck VS Code Extension", () => {
       const expectedForKind = new Map(
         expectedGutters[coverage].map((g) => [g.line, g.icon])
       );
+      console.log(`[ada gutter] ${coverage}: reading the gutter icons`);
       for (const line of candidateLines) {
         const actual = await readAdaGutterIcon("manager.adb", line);
         const expectedIcon = expectedForKind.get(line);

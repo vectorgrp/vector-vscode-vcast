@@ -18,6 +18,7 @@ import { Key } from "webdriverio";
 import expectedBasisPathTests from "../basis_path_tests.json";
 import expectedAtgTests from "../atg_tests.json";
 import expectedAtgTests26 from "../atg_tests_26.json";
+import expectedAtgTests27 from "../atg_tests_27.json";
 import { getToolVersion } from "../../../../unit/getToolversion";
 
 // Local VM takes longer and needs a higher TIMEOUT
@@ -543,6 +544,20 @@ export async function validateGeneratedTestScriptContent(
   expectedTestCode: string,
   envName: string
 ) {
+  expect(
+    await getMissingTestDirectives(testHandle, expectedTestCode, envName)
+  ).toEqual([]);
+}
+
+/**
+ * Opens the test script of a generated test and returns the expected TEST.*
+ * lines that are not in it (none when the test is as expected).
+ */
+export async function getMissingTestDirectives(
+  testHandle: TreeItem,
+  expectedTestCode: string,
+  envName: string
+): Promise<string[]> {
   await testHandle.select();
   const contextMenu = await testHandle.openContextMenu();
   await contextMenu.select("VectorCAST");
@@ -603,9 +618,9 @@ export async function validateGeneratedTestScriptContent(
 
   await editorView.closeAllEditors();
 
-  for (const line of expectedTestDirectives) {
-    expect(genTestDirectives.includes(line)).toBe(true);
-  }
+  return expectedTestDirectives.filter(
+    (line) => !genTestDirectives.includes(line)
+  );
 }
 
 export async function deleteAllTestsForEnv(envName: string) {
@@ -775,6 +790,9 @@ export async function generateAndValidateAllTestsFor(
 
   const vcastTestingViewContent = await getViewContent("Testing");
   const expectedTests = await getAllExpectedTests(testGenMethod);
+  // Every test is compared before the differences fail the run, so that one
+  // run shows all of them (a new VectorCAST release tends to change several).
+  const differences: string[] = [];
   for (const [unitName, functions] of Object.entries(expectedTests[envName])) {
     for (const [functionName, tests] of Object.entries(functions)) {
       if (!tests) continue;
@@ -811,11 +829,16 @@ export async function generateAndValidateAllTestsFor(
                 functionName,
                 testName
               );
-              await validateGeneratedTestScriptContent(
+              const missingDirectives = await getMissingTestDirectives(
                 testHandle,
                 expectedTestCode,
                 envName
               );
+              if (missingDirectives.length > 0) {
+                differences.push(
+                  `${unitName} / ${functionName} / ${testName}:\n  ${missingDirectives.join("\n  ")}`
+                );
+              }
               break;
             } else {
               throw `Test handle not found for ${envName}:${unitName}:${functionName}:${testName}`;
@@ -828,6 +851,12 @@ export async function generateAndValidateAllTestsFor(
         }
       }
     }
+  }
+
+  if (differences.length > 0) {
+    throw new Error(
+      `${differences.length} generated test(s) of ${envName} lack expected lines:\n${differences.join("\n")}`
+    );
   }
 }
 
@@ -981,6 +1010,10 @@ export async function getAllExpectedTests(testGenMethodText: string) {
   }
   // ATG output drifted in vc26 (reworded notes, dropped some TEST.VALUE lines)
   const toolVersion = await getToolVersion();
+  // vc27 ATG picks Table 0 instead of 4 for DataBase::GetTableRecord
+  if (toolVersion >= 27) {
+    return expectedAtgTests27;
+  }
   if (toolVersion >= 26) {
     return expectedAtgTests26;
   }
@@ -1495,6 +1528,7 @@ export async function selectItem(contentAssist: ContentAssist, item: string) {
 
   if (itemIndex === -1) {
     console.log(`Content assist item ${item} not found`);
+    console.log(`Available items:\n${normalizedLabels.join("\n---\n")}`);
     return undefined;
   }
 
