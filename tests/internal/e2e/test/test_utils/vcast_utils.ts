@@ -1839,7 +1839,7 @@ export async function executeContextMenuAction(
   contextMenuItemName: string
 ): Promise<void> {
   // Find the target tree node.
-  const targetNode: TreeItem = await retryFindTreeNode(level, nodeName);
+  const targetNode: TreeItem = await waitForTreeNode(level, nodeName);
   if (!targetNode) {
     throw new Error(`Node "${nodeName}" not found at level ${level}`);
   }
@@ -1855,18 +1855,26 @@ export async function executeContextMenuAction(
   await menuElement.click();
 }
 
-async function retryFindTreeNode(
+// The extension empties the test tree and builds it again on every refresh,
+// which takes several seconds on a loaded machine. A node that is missing may
+// only be missing for that long, so look for it until it is there.
+async function waitForTreeNode(
   level: number,
-  nodeName: string,
-  retries = 3,
-  delayMs = 500
+  nodeName: string
 ): Promise<TreeItem | undefined> {
-  for (let attempt = 0; attempt < retries; attempt++) {
-    const node = await findTreeNodeAtLevel(level, nodeName);
-    if (node) return node;
-    await new Promise((r) => setTimeout(r, delayMs));
-  }
-  return undefined;
+  let node: TreeItem | undefined;
+  await browser.waitUntil(
+    async () => {
+      node = await findTreeNodeAtLevel(level, nodeName);
+      return node !== undefined;
+    },
+    {
+      timeout: TIMEOUT,
+      interval: 500,
+      timeoutMsg: `Node "${nodeName}" not found at level ${level}`,
+    }
+  );
+  return node;
 }
 
 /**

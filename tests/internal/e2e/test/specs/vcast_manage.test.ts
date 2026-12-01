@@ -657,12 +657,19 @@ describe("vTypeCheck VS Code Extension", () => {
     await waitForEnvSuffix(outputView, "BAR");
     await waitForEnvSuffix(outputView, "QUACK");
 
-    // Need to wait because there are more than one "Processing environment data for" messages
-    await browser.pause(2000);
-
+    // The extension empties the tree and builds it again, and adds a testsuite
+    // without environments last, after the messages above. Those can also be
+    // the ones of the refresh that follows Build/Execute, so wait for the node.
     console.log("Checking if Testsuite node GreyBox is in tree");
-    const testsuiteNode = await findTreeNodeAtLevel(2, "GreyBox");
-    expect(testsuiteNode).toBeDefined();
+    await browser.waitUntil(
+      async () => (await findTreeNodeAtLevel(2, "GreyBox")) !== undefined,
+      {
+        timeout: TIMEOUT,
+        interval: 500,
+        timeoutMsg:
+          'Expected Testsuite node "GreyBox" to be in the tree within timeout',
+      }
+    );
   });
 
   it("testing deleting a Testsuite", async () => {
