@@ -3,7 +3,15 @@
 import path from "node:path";
 import { URL } from "node:url";
 import { exec, execSync, spawn } from "node:child_process";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { request } from "node:http";
 import { promisify } from "node:util";
 import {
   type ProxyTypes,
@@ -193,6 +201,11 @@ async function printWorkbenchState() {
         dialogs: shown(".monaco-dialog-box").map(text),
         // Both the ones popping up and the ones in the notification center.
         notifications: shown(".notification-list-item").map(text),
+        // An operation still under way whose notification was closed shows
+        // its progress here.
+        statusBar: shown(".statusbar-item")
+          .map(text)
+          .filter((item) => item.length > 0),
         selectBoxes: Array.from(document.querySelectorAll("select")).map(
           (select) =>
             `title="${select.title}" options=${select.options.length} shown=${
@@ -231,7 +244,8 @@ async function printWorkbenchState() {
 // channel lists each command it ran (verbose logging is on for the tests), and
 // the Reqs2X channel holds what the Reqs2X tools printed. The output view is
 // not read for this: it only shows the channel that is selected. The log of
-// the data server, when it runs, is in the workspace.
+// the extension host is in the same folder, and the log of the data server,
+// when it runs, is in the workspace.
 const OUTPUT_CHANNEL_LINES = 80;
 const lastLines = (text: string, secrets: string[]) => {
   let shownText = text;
@@ -277,6 +291,18 @@ async function printOutputChannels() {
     const logDir = path.join(userDataDir, "logs");
     for (const session of await readdir(logDir)) {
       const extensionHostDir = path.join(logDir, session, "window1", "exthost");
+      // An error that an extension did not handle is written here. The
+      // indented lines are a list of the built-in extensions.
+      const hostLog = (
+        await readFile(
+          path.join(extensionHostDir, "exthost.log"),
+          "utf8"
+        ).catch(() => "")
+      )
+        .split("\n")
+        .filter((line) => !line.startsWith("\t"))
+        .join("\n");
+      console.log(`Log of the extension host, ${lastLines(hostLog, secrets)}`);
       for (const folder of await readdir(extensionHostDir)) {
         if (!folder.startsWith("output_logging_")) {
           continue;
@@ -295,6 +321,184 @@ async function printOutputChannels() {
     }
   } catch (error) {
     console.log(`Could not read the output channels: ${error}`);
+  }
+}
+
+// What the extension is waiting for when a test fails. The extension runs in
+// VS Code's extension host, a Node process, and so does a function given to
+// executeWorkbench. It lists what that process has open: a request to the
+// data server that got no answer is a socket to the server's port, a tool
+// that did not return is a child process. A data server that is stuck in a
+// request does not answer a ping either, and on Linux the connections of its
+// port tell whether one waits to be accepted or to be read, and who holds it.
+const TCP_STATES = [
+  "",
+  "established",
+  "connecting",
+  "connecting",
+  "closing",
+  "closing",
+  "closed",
+  "closed",
+  "closed by the other side",
+  "closing",
+  "listening",
+  "closing",
+];
+
+async function printWaitingState() {
+  // The credentials of the LLM provider must not get into the log.
+  const secrets = [
+    process.env.OPENAI_API_KEY,
+    process.env.AZURE_BASE_URL,
+  ].filter((secret) => secret && secret.length > 4);
+  try {
+    const host = await browser.executeWorkbench((vscode) => {
+      type Handle = {
+        constructor?: { name?: string };
+        remoteAddress?: string;
+        remotePort?: number;
+        localPort?: number;
+        bytesWritten?: number;
+        bytesRead?: number;
+        pid?: number;
+        spawnargs?: string[];
+      };
+      const node = process as unknown as {
+        _getActiveHandles(): Handle[];
+        getActiveResourcesInfo?(): string[];
+      };
+      const describe = (handle: Handle) => {
+        const kind = handle?.constructor?.name ?? typeof handle;
+        if (handle?.remotePort) {
+          return (
+            `${kind} to ${handle.remoteAddress}:${handle.remotePort} ` +
+            `from port ${handle.localPort}, ${handle.bytesWritten} bytes ` +
+            `sent, ${handle.bytesRead} received`
+          );
+        }
+        if (handle?.spawnargs) {
+          return `${kind} ${handle.pid}: ${handle.spawnargs.join(" ")}`.slice(
+            0,
+            240
+          );
+        }
+        return kind;
+      };
+      return {
+        activeEditor:
+          vscode.window.activeTextEditor?.document.uri.toString() ?? "none",
+        handles: node._getActiveHandles().map(describe),
+        // Everything that keeps the process busy, timers and file and
+        // network requests under way included.
+        resources: node.getActiveResourcesInfo?.() ?? [],
+      };
+    });
+    const counted = (items: string[]) =>
+      [...new Set(items)].map(
+        (item) => `${items.filter((other) => other === item).length} x ${item}`
+      );
+    let handles = counted(host.handles).join("\n  ");
+    for (const secret of secrets) {
+      handles = handles.split(secret).join("***");
+    }
+    console.log(
+      `Extension host: active editor ${host.activeEditor}, active ` +
+        `resources: ${counted(host.resources).join(", ")}, open handles:\n` +
+        `  ${handles}`
+    );
+  } catch (error) {
+    console.log(`Could not read the state of the extension host: ${error}`);
+  }
+
+  let port: number;
+  try {
+    const serverLog = await readFile(
+      path.join(__dirname, "vcastTutorial", "vcastDataServer.log"),
+      "utf8"
+    );
+    port = Number(/port: (\d+)/.exec(serverLog)?.[1]);
+  } catch {
+    // The data server did not run.
+    return;
+  }
+  if (!port) {
+    return;
+  }
+  const started = Date.now();
+  const answer = await new Promise<string>((resolve) => {
+    const ping = request(
+      { host: "127.0.0.1", port, path: "/ping", method: "POST", timeout: 5000 },
+      (response) => {
+        response.resume();
+        response.on("end", () =>
+          resolve(`answered a ping after ${Date.now() - started} ms`)
+        );
+      }
+    );
+    ping.on("timeout", () => {
+      ping.destroy();
+      resolve("did not answer a ping within 5 seconds");
+    });
+    ping.on("error", (error) => resolve(`could not be reached: ${error}`));
+    ping.end();
+  });
+  console.log(`Data server on port ${port} ${answer}`);
+
+  if (process.platform !== "linux") {
+    return;
+  }
+  try {
+    const socketOwners = new Map<string, string>();
+    for (const pid of await readdir("/proc")) {
+      if (!/^\d+$/.test(pid)) {
+        continue;
+      }
+      try {
+        const command = await readFile(`/proc/${pid}/cmdline`, "utf8");
+        const owner = `${pid} ${path.basename(command.split("\0")[0])}`;
+        for (const descriptor of await readdir(`/proc/${pid}/fd`)) {
+          const target = await readlink(`/proc/${pid}/fd/${descriptor}`).catch(
+            () => ""
+          );
+          if (target.startsWith("socket:")) {
+            socketOwners.set(target, owner);
+          }
+        }
+      } catch {
+        // The process has ended, or it is not ours to look into.
+      }
+    }
+    const portInHex = port.toString(16).toUpperCase().padStart(4, "0");
+    const portOf = (address: string) =>
+      Number.parseInt(address.split(":")[1], 16);
+    for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+      const rows = await readFile(table, "utf8").catch(() => "");
+      for (const row of rows.split("\n").slice(1)) {
+        const [, local, remote, state, queues, , , , , inode] = row
+          .trim()
+          .split(/\s+/);
+        const stateName = TCP_STATES[Number.parseInt(state, 16)] ?? state;
+        if (
+          stateName === "closed" ||
+          !(
+            local?.endsWith(`:${portInHex}`) ||
+            remote?.endsWith(`:${portInHex}`)
+          )
+        ) {
+          continue;
+        }
+        // The receive queue of the listening one counts the connections that
+        // wait to be accepted, the one of the others the bytes not read yet.
+        const holder = socketOwners.get(`socket:[${inode}]`) ?? "no process";
+        console.log(
+          `Connection of port ${portOf(local)} with port ${portOf(remote)}: ` +
+            `${stateName}, send and receive queue ${queues}, held by ${holder}`
+        );
+      }
+    }
+  } catch (error) {
+    console.log(`Could not read the state of the data server: ${error}`);
   }
 }
 
@@ -1541,6 +1745,7 @@ ENVIRO.END
       printRunnerState(`when "${test.title}" failed`);
       printCommands();
       await printWorkbenchState();
+      await printWaitingState();
       await printOutputChannels();
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;

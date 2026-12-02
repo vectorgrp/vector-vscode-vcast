@@ -79,11 +79,7 @@ export async function cleanup() {
 
       await deleteButton.click();
 
-      const vcastNotificationSourceElement = await $(
-        "aria/VectorCAST Test Explorer (Extension)"
-      );
-      const vcastNotification = await vcastNotificationSourceElement.$("..");
-      await (await vcastNotification.$("aria/Delete")).click();
+      await clickNotificationButton("Delete");
       await bottomBar.maximize();
 
       await browser.waitUntil(
@@ -638,11 +634,7 @@ export async function deleteAllTestsForEnv(envName: string) {
         await contextMenu.select("VectorCAST");
         await (await $(`aria/${menuItemLabel}`)).click();
 
-        const vcastNotificationSourceElement = await $(
-          "aria/VectorCAST Test Explorer (Extension)"
-        );
-        const vcastNotification = await vcastNotificationSourceElement.$("..");
-        await (await vcastNotification.$("aria/Delete")).click();
+        await clickNotificationButton("Delete");
 
         break;
       }
@@ -1099,11 +1091,7 @@ export async function multiselectDeletion(tests: vcastTest[]) {
   const menuElement = await $("aria/Delete Tests");
   await menuElement.click();
 
-  const vcastNotificationSourceElement = await $(
-    "aria/VectorCAST Test Explorer (Extension)"
-  );
-  const vcastNotification = await vcastNotificationSourceElement.$("..");
-  await (await vcastNotification.$("aria/Delete")).click();
+  await clickNotificationButton("Delete");
 }
 
 export async function validateSingleTestDeletion(
@@ -1267,11 +1255,7 @@ export async function deleteAllTestsForUnit(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      const vcastNotificationSourceElement = await $(
-        "aria/VectorCAST Test Explorer (Extension)"
-      );
-      const vcastNotification = await vcastNotificationSourceElement.$("..");
-      await (await vcastNotification.$("aria/Delete")).click();
+      await clickNotificationButton("Delete");
 
       break;
     }
@@ -1300,11 +1284,7 @@ export async function deleteAllTestsForFunction(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      const vcastNotificationSourceElement = await $(
-        "aria/VectorCAST Test Explorer (Extension)"
-      );
-      const vcastNotification = await vcastNotificationSourceElement.$("..");
-      await (await vcastNotification.$("aria/Delete")).click();
+      await clickNotificationButton("Delete");
 
       break;
     }
@@ -1853,6 +1833,30 @@ export async function executeContextMenuAction(
   }
   const menuElement = await $(`aria/${contextMenuItemName}`);
   await menuElement.click();
+}
+
+// Clicks a button of a notification of the extension. The notification pops
+// up, or is listed in the notification center when that is open.
+//
+// VS Code takes a notification that popped up off the screen 15 seconds after
+// showing it. An "aria/..." selector is an XPath search that goes over the
+// whole page once for every element of it, which takes 7 to 9 seconds on a
+// page of 2000 elements, so getting to the button with two of those does not
+// always fit into that time. This search goes over the page once.
+export async function clickNotificationButton(
+  buttonLabel: string
+): Promise<void> {
+  const button = await $(
+    '//div[contains(@class,"notifications-toasts") or contains(@class,"notifications-center")]' +
+      '//div[contains(@class,"notification-list-item")]' +
+      '[contains(.,"VectorCAST Test Explorer (Extension)")]' +
+      `//a[contains(@class,"monaco-button")][normalize-space()="${buttonLabel}"]`
+  );
+  await button.waitForClickable({
+    timeout: TIMEOUT,
+    timeoutMsg: `No notification with the button "${buttonLabel}" on the screen`,
+  });
+  await button.click();
 }
 
 // The extension empties the test tree and builds it again on every refresh,

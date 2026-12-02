@@ -13,6 +13,7 @@ import {
   updateTestID,
   getViewContent,
   executeContextMenuAction,
+  clickNotificationButton,
   insertStringToInput,
   checkElementExistsInHTML,
   getNodeText,
@@ -868,25 +869,7 @@ describe("vTypeCheck VS Code Extension", () => {
     );
 
     console.log("Confirming Notifications to delete the Environment");
-
-    // Wait for the notification to be generated (exist in DOM)
-    const vcastNotificationSelector =
-      "aria/VectorCAST Test Explorer (Extension)";
-    const pendingNotification = await $(vcastNotificationSelector);
-    await browser.takeScreenshot();
-    await browser.saveScreenshot("info_clicked_on_delete.png");
-
-    // Navigate to the Delete button
-    const vcastNotification = await $(vcastNotificationSelector).$("..");
-    const deleteAction = await vcastNotification.$("aria/Delete");
-
-    // Wait for the button to be Clickable (handles animation/obscuring)
-    await deleteAction.waitForClickable({
-      timeout: TIMEOUT,
-      timeoutMsg: "Delete button in notification was not interactable",
-    });
-
-    await deleteAction.click();
+    await clickNotificationButton("Delete");
 
     console.log("Checking for Output logs if Environment deletion is finished");
     await browser.waitUntil(
