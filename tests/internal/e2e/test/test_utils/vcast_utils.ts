@@ -1859,6 +1859,42 @@ export async function clickNotificationButton(
   await button.click();
 }
 
+// Waits until VS Code has a notification with the given text.
+//
+// The notification center draws only the rows that fit into it, seven at the
+// size of the test window, and keeps the row that has the focus where it is.
+// A notification that arrives while the center is open can therefore be
+// outside of what is drawn, and then it is not in the page at all. Opened
+// again, the center starts with the newest ones, so every look closes and
+// opens it.
+export async function waitForNotification(
+  text: string,
+  timeout: number
+): Promise<void> {
+  await browser.waitUntil(
+    async () => {
+      await browser.executeWorkbench(async (vscode) => {
+        await vscode.commands.executeCommand("notifications.hideList");
+        await vscode.commands.executeCommand("notifications.showList");
+      });
+      return browser.execute(
+        (wanted) =>
+          Array.from(
+            document.querySelectorAll(
+              ".notifications-center .notification-list-item"
+            )
+          ).some((item) => (item.textContent ?? "").includes(wanted)),
+        text
+      );
+    },
+    {
+      timeout,
+      interval: 2000,
+      timeoutMsg: `No notification "${text}" within ${timeout / 1000} seconds`,
+    }
+  );
+}
+
 // The extension empties the test tree and builds it again on every refresh,
 // which takes several seconds on a loaded machine. A node that is missing may
 // only be missing for that long, so look for it until it is there.

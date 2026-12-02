@@ -116,17 +116,20 @@ function printRunnerState(when: string) {
     return;
   }
   try {
+    // The title of a test is part of `when`, so it stays out of the command:
+    // a quote in it would end up as shell syntax.
     console.log(
-      execSync(
-        `echo "Runner state ${when}: load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ` +
-          "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
-          "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
-          `awk 'NR <= 6 || $7 ~ /^(code|chromedriver|Xvfb|python|${TOOL_PROCESSES})/'; ` +
-          "ps -eo pid,args | " +
-          `awk '{ n = split($2, name, "/") } name[n] ~ /^(${TOOL_PROCESSES})/' | ` +
-          "cut -c1-240",
-        { encoding: "utf8", timeout: 10_000 }
-      ).trimEnd()
+      `Runner state ${when}: ` +
+        execSync(
+          'echo "load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ' +
+            "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
+            "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
+            `awk 'NR <= 6 || $7 ~ /^(code|chromedriver|Xvfb|python|${TOOL_PROCESSES})/'; ` +
+            "ps -eo pid,args | " +
+            `awk '{ n = split($2, name, "/") } name[n] ~ /^(${TOOL_PROCESSES})/' | ` +
+            "cut -c1-240",
+          { encoding: "utf8", timeout: 10_000 }
+        ).trimEnd()
     );
   } catch (error) {
     console.log(`Could not read the state of the runner: ${error}`);
