@@ -27,6 +27,7 @@ export enum vcastCommandType {
   mcdcLines = "mcdcLines",
   perTestCoverage = "perTestCoverage",
   getWorkspaceEnviroData = "getWorkspaceEnviroData",
+  requirementsWebview = "requirementsWebview",
 }
 
 export interface mcdcClientRequestType extends clientRequestType {
