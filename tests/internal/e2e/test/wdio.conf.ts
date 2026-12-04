@@ -292,34 +292,52 @@ async function printOutputChannels() {
       return;
     }
     const logDir = path.join(userDataDir, "logs");
-    for (const session of await readdir(logDir)) {
-      const extensionHostDir = path.join(logDir, session, "window1", "exthost");
-      // An error that an extension did not handle is written here. The
-      // indented lines are a list of the built-in extensions.
-      const hostLog = (
-        await readFile(
+    const sessions = await readdir(logDir);
+    // Everything is read first and printed afterwards, in a fixed order.
+    const logs = await Promise.all(
+      sessions.map(async (session) => {
+        const extensionHostDir = path.join(
+          logDir,
+          session,
+          "window1",
+          "exthost"
+        );
+        // An error that an extension did not handle is written here.
+        const hostLog = await readFile(
           path.join(extensionHostDir, "exthost.log"),
           "utf8"
-        ).catch(() => "")
-      )
+        ).catch(() => "");
+        const folders = await readdir(extensionHostDir);
+        const channels = await Promise.all(
+          folders
+            .filter((folder) => folder.startsWith("output_logging_"))
+            .map(async (folder) => {
+              const files = await readdir(path.join(extensionHostDir, folder));
+              return Promise.all(
+                files
+                  .filter((file) => file.includes("VectorCAST"))
+                  .map(async (file) => ({
+                    file,
+                    text: await readFile(
+                      path.join(extensionHostDir, folder, file),
+                      "utf8"
+                    ),
+                  }))
+              );
+            })
+        );
+        return { hostLog, channels: channels.flat() };
+      })
+    );
+    for (const { hostLog, channels } of logs) {
+      // The indented lines are a list of the built-in extensions.
+      const shownLog = hostLog
         .split("\n")
         .filter((line) => !line.startsWith("\t"))
         .join("\n");
-      console.log(`Log of the extension host, ${lastLines(hostLog, secrets)}`);
-      for (const folder of await readdir(extensionHostDir)) {
-        if (!folder.startsWith("output_logging_")) {
-          continue;
-        }
-        for (const file of await readdir(path.join(extensionHostDir, folder))) {
-          if (!file.includes("VectorCAST")) {
-            continue;
-          }
-          const text = await readFile(
-            path.join(extensionHostDir, folder, file),
-            "utf8"
-          );
-          console.log(`Output channel "${file}", ${lastLines(text, secrets)}`);
-        }
+      console.log(`Log of the extension host, ${lastLines(shownLog, secrets)}`);
+      for (const { file, text } of channels) {
+        console.log(`Output channel "${file}", ${lastLines(text, secrets)}`);
       }
     }
   } catch (error) {
@@ -452,53 +470,55 @@ async function printWaitingState() {
     return;
   }
   try {
-    const socketOwners = new Map<string, string>();
-    for (const pid of await readdir("/proc")) {
-      if (!/^\d+$/.test(pid)) {
-        continue;
-      }
-      try {
-        const command = await readFile(`/proc/${pid}/cmdline`, "utf8");
-        const owner = `${pid} ${path.basename(command.split("\0")[0])}`;
-        for (const descriptor of await readdir(`/proc/${pid}/fd`)) {
-          const target = await readlink(`/proc/${pid}/fd/${descriptor}`).catch(
-            () => ""
+    const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
+    // The sockets each process holds, as [socket, "pid name"].
+    const sockets = await Promise.all(
+      pids.map(async (pid): Promise<Array<[string, string]>> => {
+        try {
+          const command = await readFile(`/proc/${pid}/cmdline`, "utf8");
+          const owner = `${pid} ${path.basename(command.split("\0")[0])}`;
+          const descriptors = await readdir(`/proc/${pid}/fd`);
+          const targets = await Promise.all(
+            descriptors.map((descriptor) =>
+              readlink(`/proc/${pid}/fd/${descriptor}`).catch(() => "")
+            )
           );
-          if (target.startsWith("socket:")) {
-            socketOwners.set(target, owner);
-          }
+          return targets
+            .filter((target) => target.startsWith("socket:"))
+            .map((target) => [target, owner]);
+        } catch {
+          // The process has ended, or it is not ours to look into.
+          return [];
         }
-      } catch {
-        // The process has ended, or it is not ours to look into.
-      }
-    }
+      })
+    );
+    const socketOwners = new Map<string, string>(sockets.flat());
     const portInHex = port.toString(16).toUpperCase().padStart(4, "0");
     const portOf = (address: string) =>
       Number.parseInt(address.split(":")[1], 16);
-    for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-      const rows = await readFile(table, "utf8").catch(() => "");
-      for (const row of rows.split("\n").slice(1)) {
-        const [, local, remote, state, queues, , , , , inode] = row
-          .trim()
-          .split(/\s+/);
-        const stateName = TCP_STATES[Number.parseInt(state, 16)] ?? state;
-        if (
-          stateName === "closed" ||
-          !(
-            local?.endsWith(`:${portInHex}`) ||
-            remote?.endsWith(`:${portInHex}`)
-          )
-        ) {
-          continue;
-        }
-        // The receive queue of the listening one counts the connections that
-        // wait to be accepted, the one of the others the bytes not read yet.
-        const holder = socketOwners.get(`socket:[${inode}]`) ?? "no process";
-        console.log(
-          `Connection of port ${portOf(local)} with port ${portOf(remote)}: ` +
-            `${stateName}, send and receive queue ${queues}, held by ${holder}`
-        );
+    const tables = await Promise.all(
+      ["/proc/net/tcp", "/proc/net/tcp6"].map((table) =>
+        readFile(table, "utf8").catch(() => "")
+      )
+    );
+    for (const row of tables.flatMap((table) => table.split("\n").slice(1))) {
+      const [, local, remote, state, queues, , , , , inode] = row
+        .trim()
+        .split(/\s+/);
+      const stateName = TCP_STATES[Number.parseInt(state, 16)] ?? state;
+      if (
+        stateName === "closed" ||
+        !(local?.endsWith(`:${portInHex}`) || remote?.endsWith(`:${portInHex}`))
+      ) {
+        continue;
       }
+      // The receive queue of the listening one counts the connections that
+      // wait to be accepted, the one of the others the bytes not read yet.
+      const holder = socketOwners.get(`socket:[${inode}]`) ?? "no process";
+      console.log(
+        `Connection of port ${portOf(local)} with port ${portOf(remote)}: ` +
+          `${stateName}, send and receive queue ${queues}, held by ${holder}`
+      );
     }
   } catch (error) {
     console.log(`Could not read the state of the data server: ${error}`);
@@ -822,6 +842,7 @@ export const config: Options.Testrunner = {
 
     let vectorcastDir: string;
     let clicastExecutablePath: string;
+    let groupUsesDataServer = false;
     let testInputEnvPath: string;
     let codedTestsPath: string;
     // Populated with the Ada tutorial sources (manager.adb, database.adb, ...)
@@ -923,6 +944,21 @@ export const config: Options.Testrunner = {
           `cp -r ${path.join(testInputManage, "*")} ${destFolder}`
         );
       }
+
+      // Whether the group runs with the data server is a setting, and a
+      // setting has to be in the workspace to take effect. prepareConfig writes
+      // the settings next to the inputs of the other groups, which are not
+      // copied here. Verbose logging is left out on purpose: the manage specs
+      // wait for lines in the output view, which only holds the lines it
+      // shows, and the additional lines scroll those out before a test looks.
+      const settingsFolder = path.join(destFolder, ".vscode");
+      await mkdir(settingsFolder, { recursive: true });
+      await writeFile(
+        path.join(settingsFolder, "settings.json"),
+        JSON.stringify({
+          "vectorcastTestExplorer.useDataServer": groupUsesDataServer,
+        })
+      );
     }
 
     /**
@@ -1405,7 +1441,8 @@ ENVIRO.END
 
       // Check if VCAST_USE_PYTHON is defined and if the server is runnable
       // If the version is < 24sp4 ... we set the useDataServer false either way.
-      const useDataServer = `"vectorcastTestExplorer.useDataServer": ${isServerRunnable && !process.env.VCAST_USE_PYTHON}`;
+      groupUsesDataServer = isServerRunnable && !process.env.VCAST_USE_PYTHON;
+      const useDataServer = `"vectorcastTestExplorer.useDataServer": ${groupUsesDataServer}`;
 
       // Build the content of settings.json based on the environment
       let settingsContent = `{ "vectorcastTestExplorer.verboseLogging": true, ${useDataServer} }`;

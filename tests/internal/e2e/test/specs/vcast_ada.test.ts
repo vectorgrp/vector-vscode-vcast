@@ -855,11 +855,9 @@ describe("vTypeCheck VS Code Extension", () => {
               continue;
             }
             if (text === "PLACE_ORDER") {
-              if (await (item as CustomTreeItem).isExpandable()) {
-                return false;
-              }
               placeOrder = item as TreeItem;
-              return true;
+              // The row counts once it has no tests under it any more.
+              return placeOrder.isExpandable().then((hasTests) => !hasTests);
             }
             if (text === "MANAGER") {
               const unit = item as TreeItem;

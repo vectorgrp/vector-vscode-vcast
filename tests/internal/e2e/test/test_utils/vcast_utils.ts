@@ -79,7 +79,11 @@ export async function cleanup() {
 
       await deleteButton.click();
 
-      await clickNotificationButton("Delete");
+      const vcastNotificationSourceElement = await $(
+        "aria/VectorCAST Test Explorer (Extension)"
+      );
+      const vcastNotification = await vcastNotificationSourceElement.$("..");
+      await (await vcastNotification.$("aria/Delete")).click();
       await bottomBar.maximize();
 
       await browser.waitUntil(
@@ -634,9 +638,8 @@ export async function deleteAllTestsForEnv(envName: string) {
         await contextMenu.select("VectorCAST");
         await (await $(`aria/${menuItemLabel}`)).click();
 
-        await clickNotificationButton("Delete");
-
-        break;
+        // The search ends here: confirm and leave.
+        return clickNotificationButton("Delete");
       }
     }
   }
@@ -1255,9 +1258,8 @@ export async function deleteAllTestsForUnit(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      await clickNotificationButton("Delete");
-
-      break;
+      // The search ends here: confirm and leave.
+      return clickNotificationButton("Delete");
     }
   }
 
@@ -1284,9 +1286,8 @@ export async function deleteAllTestsForFunction(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      await clickNotificationButton("Delete");
-
-      break;
+      // The search ends here: confirm and leave.
+      return clickNotificationButton("Delete");
     }
   }
 
