@@ -638,13 +638,8 @@ export async function deleteAllTestsForEnv(envName: string) {
         await contextMenu.select("VectorCAST");
         await (await $(`aria/${menuItemLabel}`)).click();
 
-        const vcastNotificationSourceElement = await $(
-          "aria/VectorCAST Test Explorer (Extension)"
-        );
-        const vcastNotification = await vcastNotificationSourceElement.$("..");
-        await (await vcastNotification.$("aria/Delete")).click();
-
-        break;
+        // The search ends here: confirm and leave.
+        return clickNotificationButton("Delete");
       }
     }
   }
@@ -1099,11 +1094,7 @@ export async function multiselectDeletion(tests: vcastTest[]) {
   const menuElement = await $("aria/Delete Tests");
   await menuElement.click();
 
-  const vcastNotificationSourceElement = await $(
-    "aria/VectorCAST Test Explorer (Extension)"
-  );
-  const vcastNotification = await vcastNotificationSourceElement.$("..");
-  await (await vcastNotification.$("aria/Delete")).click();
+  await clickNotificationButton("Delete");
 }
 
 export async function validateSingleTestDeletion(
@@ -1267,13 +1258,8 @@ export async function deleteAllTestsForUnit(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      const vcastNotificationSourceElement = await $(
-        "aria/VectorCAST Test Explorer (Extension)"
-      );
-      const vcastNotification = await vcastNotificationSourceElement.$("..");
-      await (await vcastNotification.$("aria/Delete")).click();
-
-      break;
+      // The search ends here: confirm and leave.
+      return clickNotificationButton("Delete");
     }
   }
 
@@ -1300,13 +1286,8 @@ export async function deleteAllTestsForFunction(
       await contextMenu.select("VectorCAST");
       await (await $(`aria/${menuItemLabel}`)).click();
 
-      const vcastNotificationSourceElement = await $(
-        "aria/VectorCAST Test Explorer (Extension)"
-      );
-      const vcastNotification = await vcastNotificationSourceElement.$("..");
-      await (await vcastNotification.$("aria/Delete")).click();
-
-      break;
+      // The search ends here: confirm and leave.
+      return clickNotificationButton("Delete");
     }
   }
 
@@ -1449,6 +1430,57 @@ export async function assertTestsDeleted(
       }
     }
   }
+}
+
+/**
+ * Checks if the VectorCAST release under test knows a TEST.SCRIPT_FEATURE flag
+ * that was introduced with an environment version (e.g. the flag
+ * USING_DECL_FOR_BASE_MEMBER_HANDLED came with the environment version
+ * REVISION_2025_USING_DECL_FOR_BASE_MEMBER_HANDLED).
+ *
+ * @param environmentVersion Name of the environment version to look for.
+ * @returns True if the release knows this environment version.
+ */
+export async function releaseHasEnvironmentVersion(
+  environmentVersion: string
+): Promise<boolean> {
+  const vpython = process.env.VECTORCAST_DIR
+    ? `"${path.join(process.env.VECTORCAST_DIR, "vpython")}"`
+    : "vpython";
+  const pythonCode = `from vector.enums import ENVIRONMENT_VERSION_TYPE_T; print('${environmentVersion}' in list(ENVIRONMENT_VERSION_TYPE_T.names))`;
+  try {
+    const { stdout } = await promisifiedExec(`${vpython} -c "${pythonCode}"`);
+    return stdout.trim().endsWith("True");
+  } catch (error) {
+    console.log(`Could not query environment versions: ${error}`);
+    return false;
+  }
+}
+
+/**
+ * Checks if the content assist currently shows an item with the given label.
+ *
+ * Unlike ContentAssist.hasItem(), this only looks at the visible items and
+ * never scrolls. hasItem() loops forever when the content assist is empty.
+ *
+ * @param contentAssist The content assist object containing autocompletion items.
+ * @param label The label of the item to look for.
+ * @returns True if a visible item has this label.
+ */
+export async function contentAssistShowsItem(
+  contentAssist: ContentAssist,
+  label: string
+): Promise<boolean> {
+  try {
+    for (const item of await contentAssist.getItems()) {
+      if ((await item.getLabel()) === label) {
+        return true;
+      }
+    }
+  } catch {
+    // the content assist is not shown (anymore)
+  }
+  return false;
 }
 
 /**
@@ -1788,7 +1820,7 @@ export async function executeContextMenuAction(
   contextMenuItemName: string
 ): Promise<void> {
   // Find the target tree node.
-  const targetNode: TreeItem = await retryFindTreeNode(level, nodeName);
+  const targetNode: TreeItem = await waitForTreeNode(level, nodeName);
   if (!targetNode) {
     throw new Error(`Node "${nodeName}" not found at level ${level}`);
   }
@@ -1804,18 +1836,86 @@ export async function executeContextMenuAction(
   await menuElement.click();
 }
 
-async function retryFindTreeNode(
+// Clicks a button of a notification of the extension. The notification pops
+// up, or is listed in the notification center when that is open.
+//
+// VS Code takes a notification that popped up off the screen 15 seconds after
+// showing it. An "aria/..." selector is an XPath search that goes over the
+// whole page once for every element of it, which takes 7 to 9 seconds on a
+// page of 2000 elements, so getting to the button with two of those does not
+// always fit into that time. This search goes over the page once.
+export async function clickNotificationButton(
+  buttonLabel: string
+): Promise<void> {
+  const button = await $(
+    '//div[contains(@class,"notifications-toasts") or contains(@class,"notifications-center")]' +
+      '//div[contains(@class,"notification-list-item")]' +
+      '[contains(.,"VectorCAST Test Explorer (Extension)")]' +
+      `//a[contains(@class,"monaco-button")][normalize-space()="${buttonLabel}"]`
+  );
+  await button.waitForClickable({
+    timeout: TIMEOUT,
+    timeoutMsg: `No notification with the button "${buttonLabel}" on the screen`,
+  });
+  await button.click();
+}
+
+// Waits until VS Code has a notification with the given text.
+//
+// The notification center draws only the rows that fit into it, seven at the
+// size of the test window, and keeps the row that has the focus where it is.
+// A notification that arrives while the center is open can therefore be
+// outside of what is drawn, and then it is not in the page at all. Opened
+// again, the center starts with the newest ones, so every look closes and
+// opens it.
+export async function waitForNotification(
+  text: string,
+  timeout: number
+): Promise<void> {
+  await browser.waitUntil(
+    async () => {
+      await browser.executeWorkbench(async (vscode) => {
+        await vscode.commands.executeCommand("notifications.hideList");
+        await vscode.commands.executeCommand("notifications.showList");
+      });
+      return browser.execute(
+        (wanted) =>
+          Array.from(
+            document.querySelectorAll(
+              ".notifications-center .notification-list-item"
+            )
+          ).some((item) => (item.textContent ?? "").includes(wanted)),
+        text
+      );
+    },
+    {
+      timeout,
+      interval: 2000,
+      timeoutMsg: `No notification "${text}" within ${timeout / 1000} seconds`,
+    }
+  );
+}
+
+// The extension empties the test tree and builds it again on every refresh,
+// which takes several seconds on a loaded machine. A node that is missing may
+// only be missing for that long, so look for it until it is there.
+async function waitForTreeNode(
   level: number,
-  nodeName: string,
-  retries = 3,
-  delayMs = 500
+  nodeName: string
 ): Promise<TreeItem | undefined> {
-  for (let attempt = 0; attempt < retries; attempt++) {
-    const node = await findTreeNodeAtLevel(level, nodeName);
-    if (node) return node;
-    await new Promise((r) => setTimeout(r, delayMs));
-  }
-  return undefined;
+  let node: TreeItem | undefined;
+  await browser.waitUntil(
+    async () => {
+      node = await findTreeNodeAtLevel(level, nodeName);
+      return node !== undefined;
+    },
+    {
+      timeout: TIMEOUT,
+      interval: 500,
+      timeoutMsg: `Node "${nodeName}" not found at level ${level}`,
+    }
+  );
+  return node;
 }
 
 /**

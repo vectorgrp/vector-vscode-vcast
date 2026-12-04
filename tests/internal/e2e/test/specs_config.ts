@@ -345,8 +345,8 @@ export function getSpecGroups(
 
   // Ada end-to-end spec. The group is always defined here so the runner can
   // resolve it (specs + env) when dispatched; it is get_gha_matrix.ts that
-  // limits WHICH versions actually run it - only the latest release, the one
-  // the Ada integration targets. It exercises the whole Ada flow in one file:
+  // limits WHICH versions actually run it - the releases from 2026 on. It
+  // exercises the whole Ada flow in one file:
   // create env from Ada sources, build, test tree, run, coverage, .tst
   // autocompletion, and the Ada restrictions (no coded tests / ATG).
   specGroups["ada"] = {
@@ -362,7 +362,7 @@ export function getSpecGroups(
     params: {},
   };
 
-  // Ada-in-a-managed-project end-to-end spec. Same "latest release only" gating
+  // Ada-in-a-managed-project end-to-end spec. Same "2026 and newer" gating
   // as the "ada" group (see get_gha_matrix.ts). It creates the project + the
   // Ada environment inside it from scratch, then runs the same checks (tree,
   // run, coverage kinds, MC/DC report) against the project environment.

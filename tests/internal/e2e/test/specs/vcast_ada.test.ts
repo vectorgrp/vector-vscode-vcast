@@ -833,6 +833,12 @@ describe("vTypeCheck VS Code Extension", () => {
     // that refresh and can hang before we ever reach reqs2tests. Instead, poll
     // the visible rows for PLACE_ORDER, expanding the MANAGER unit as needed,
     // until it settles into view.
+    //
+    // deleteAllTestsForEnv returns once the deletion is confirmed; the
+    // extension deletes the tests and replaces the tree rows a few seconds
+    // later, and a row found before that is gone by the time it is clicked.
+    // PLACE_ORDER holds the tests of the steps above until then, so the row
+    // to take is the one without children.
     let placeOrder: TreeItem | undefined;
     await browser.waitUntil(
       async () => {
@@ -850,7 +856,8 @@ describe("vTypeCheck VS Code Extension", () => {
             }
             if (text === "PLACE_ORDER") {
               placeOrder = item as TreeItem;
-              return true;
+              // The row counts once it has no tests under it any more.
+              return placeOrder.isExpandable().then((hasTests) => !hasTests);
             }
             if (text === "MANAGER") {
               const unit = item as TreeItem;
@@ -869,7 +876,8 @@ describe("vTypeCheck VS Code Extension", () => {
       {
         timeout: TIMEOUT,
         interval: 2000,
-        timeoutMsg: "PLACE_ORDER did not appear in the Testing pane",
+        timeoutMsg:
+          "PLACE_ORDER without tests did not appear in the Testing pane",
       }
     );
     stamp("PLACE_ORDER located");
