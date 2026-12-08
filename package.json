@@ -1533,7 +1533,7 @@
     "package": "tsc --project tsconfig.json && vsce package",
     "publish": "vsce publish",
     "test": "tsc --project tsconfig_test.json && vitest run --reporter verbose --coverage",
-    "gh-test": "vitest run --reporter=junit --outputFile=./test-output.xml --coverage"
+    "gh-test": "vitest run --reporter=junit --reporter=default --outputFile.junit=./test-output.xml --coverage"
   },
   "devDependencies": {
     "@eslint/js": "^9.1.1",
