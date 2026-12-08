@@ -337,6 +337,11 @@ export async function performLLMProviderUsableCheck(): Promise<boolean> {
 export async function createProcessEnvironment(): Promise<NodeJS.ProcessEnv> {
   const processEnv = { ...process.env };
   processEnv.VSCODE_VECTORCAST_DIR = vcastInstallationDirectory;
+  // An inherited VECTORCAST_DIR naming another install makes VectorCAST print
+  // a warning on stdout, which breaks the tools' JSON output.
+  if (vcastInstallationDirectory) {
+    processEnv.VECTORCAST_DIR = vcastInstallationDirectory;
+  }
 
   const gatheredSettings = gatherLLMProviderSettings();
   for (const [k, v] of Object.entries(gatheredSettings.env)) {
