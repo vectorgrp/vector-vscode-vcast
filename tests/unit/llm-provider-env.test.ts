@@ -1,3 +1,4 @@
+import process from "node:process";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const configuredInstall = "/opt/vcast-configured";
@@ -19,17 +20,18 @@ vi.mock("../../src/requirements/requirementsLog", () => ({
 }));
 
 describe("createProcessEnvironment", () => {
-  let savedVectorcastDir: string | undefined;
+  let savedVectorcastDirectory: string | undefined;
 
   beforeEach(() => {
-    savedVectorcastDir = process.env.VECTORCAST_DIR;
+    savedVectorcastDirectory = process.env.VECTORCAST_DIR;
     // The shell VS Code was started from selected another VectorCAST.
     process.env.VECTORCAST_DIR = "/opt/vcast-from-shell";
   });
 
   afterEach(() => {
-    if (savedVectorcastDir === undefined) delete process.env.VECTORCAST_DIR;
-    else process.env.VECTORCAST_DIR = savedVectorcastDir;
+    if (savedVectorcastDirectory === undefined)
+      delete process.env.VECTORCAST_DIR;
+    else process.env.VECTORCAST_DIR = savedVectorcastDirectory;
   });
 
   test("points VECTORCAST_DIR at the configured installation", async () => {
