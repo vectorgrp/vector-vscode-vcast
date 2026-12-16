@@ -369,10 +369,7 @@ export function getSpecGroups(
   // VectorCAST release, so get_gha_matrix.ts dispatches the group for the
   // latest release only.
   specGroups["mcp_servers"] = {
-    specs: [
-      "./**/**/vcast_mcp_servers_absent.test.ts",
-      "./**/**/vcast_mcp_servers.test.ts",
-    ],
+    specs: ["./**/**/vcast_mcp_servers.test.ts"],
     env: { VCAST_USE_PYTHON: "True" },
     params: {},
   };

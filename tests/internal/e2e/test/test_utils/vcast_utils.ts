@@ -1,5 +1,6 @@
 import { promisify } from "node:util";
 import { exec } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import {
   CustomTreeItem,
@@ -1860,7 +1861,7 @@ export async function clickNotificationButton(
   await button.click();
 }
 
-// Waits until VS Code has a notification with the given text.
+// Tells whether VS Code has a notification with the given text.
 //
 // The notification center draws only the rows that fit into it, seven at the
 // size of the test window, and keeps the row that has the focus where it is.
@@ -1868,32 +1869,32 @@ export async function clickNotificationButton(
 // outside of what is drawn, and then it is not in the page at all. Opened
 // again, the center starts with the newest ones, so every look closes and
 // opens it.
+export async function isNotificationShown(text: string): Promise<boolean> {
+  await browser.executeWorkbench(async (vscode) => {
+    await vscode.commands.executeCommand("notifications.hideList");
+    await vscode.commands.executeCommand("notifications.showList");
+  });
+  return browser.execute(
+    (wanted) =>
+      Array.from(
+        document.querySelectorAll(
+          ".notifications-center .notification-list-item"
+        )
+      ).some((item) => (item.textContent ?? "").includes(wanted)),
+    text
+  );
+}
+
+// Waits until VS Code has a notification with the given text.
 export async function waitForNotification(
   text: string,
   timeout: number
 ): Promise<void> {
-  await browser.waitUntil(
-    async () => {
-      await browser.executeWorkbench(async (vscode) => {
-        await vscode.commands.executeCommand("notifications.hideList");
-        await vscode.commands.executeCommand("notifications.showList");
-      });
-      return browser.execute(
-        (wanted) =>
-          Array.from(
-            document.querySelectorAll(
-              ".notifications-center .notification-list-item"
-            )
-          ).some((item) => (item.textContent ?? "").includes(wanted)),
-        text
-      );
-    },
-    {
-      timeout,
-      interval: 2000,
-      timeoutMsg: `No notification "${text}" within ${timeout / 1000} seconds`,
-    }
-  );
+  await browser.waitUntil(async () => isNotificationShown(text), {
+    timeout,
+    interval: 2000,
+    timeoutMsg: `No notification "${text}" within ${timeout / 1000} seconds`,
+  });
 }
 
 // The extension empties the test tree and builds it again on every refresh,
@@ -2387,4 +2388,95 @@ export async function readAdaGutterIcon(
   } catch (e) {
     return `(no gutter element: ${(e as Error).message})`;
   }
+}
+
+/**
+ * The VectorCAST releases we test with do not ship the MCP servers, so we
+ * build an installation that has them: a folder that links to everything in
+ * the real installation and adds the given server executables next to clicast.
+ * @param serverNames Names of the MCP server executables to add.
+ * @returns Path to the installation folder.
+ */
+export function createInstallationWithMcpServers(
+  serverNames: string[]
+): string {
+  const realInstallation = process.env.VECTORCAST_DIR;
+  if (!realInstallation) {
+    throw new Error("VECTORCAST_DIR is not set");
+  }
+
+  const installation = fs.mkdtempSync(path.join(os.tmpdir(), "vcast-mcp-"));
+  for (const entry of fs.readdirSync(realInstallation)) {
+    fs.symlinkSync(
+      path.join(realInstallation, entry),
+      path.join(installation, entry)
+    );
+  }
+
+  const extension = process.platform === "win32" ? ".exe" : "";
+  for (const serverName of serverNames) {
+    fs.writeFileSync(
+      path.join(installation, serverName + extension),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 }
+    );
+  }
+
+  return installation;
+}
+
+/**
+ * Points the extension to the given VectorCAST installation, by setting the
+ * installation location in the settings of the test workspace.
+ * @param installation Path to the installation, undefined removes the setting.
+ */
+export function setInstallationLocation(installation: string | undefined) {
+  const settingsPath = path.join(
+    __dirname,
+    "..",
+    "vcastTutorial",
+    ".vscode",
+    "settings.json"
+  );
+  const setting = "vectorcastTestExplorer.vectorcastInstallationLocation";
+  const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  if (installation) {
+    settings[setting] = installation;
+  } else {
+    delete settings[setting];
+  }
+
+  fs.writeFileSync(settingsPath, JSON.stringify(settings));
+}
+
+/**
+ * Activates the extension with the "VectorCAST Test Explorer: Configure"
+ * command and waits until it has set up the test explorer.
+ */
+export async function activateExtension() {
+  await browser.executeWorkbench(async (vscode) => {
+    await vscode.commands.executeCommand("vectorcastTestExplorer.configure");
+  });
+
+  const workbench = await browser.getWorkbench();
+  const activityBar = workbench.getActivityBar();
+  await browser.waitUntil(
+    async () => (await activityBar.getViewControl("Testing")) !== undefined,
+    {
+      timeout: TIMEOUT,
+      timeoutMsg: "The extension did not set up the test explorer",
+    }
+  );
+}
+
+/**
+ * Reloads the VS Code window, which starts the extension host again. The
+ * extension is not active afterwards.
+ */
+export async function reloadWindow() {
+  await browser.executeWorkbench((vscode) => {
+    void vscode.commands.executeCommand("workbench.action.reloadWindow");
+  });
+  // The reload replaces the whole page, so there is no element to wait for
+  await browser.pause(5000);
 }

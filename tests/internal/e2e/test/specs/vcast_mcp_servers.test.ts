@@ -2,19 +2,26 @@
 import fs from "node:fs";
 import process from "node:process";
 import { type Workbench } from "wdio-vscode-service";
-import { TIMEOUT, updateTestID } from "../test_utils/vcast_utils";
 import {
   activateExtension,
   createInstallationWithMcpServers,
-  getNotificationMessages,
-  mcpUpdateHint,
+  isNotificationShown,
   reloadWindow,
   setInstallationLocation,
-} from "../test_utils/mcp_utils";
+  TIMEOUT,
+  updateTestID,
+  waitForNotification,
+} from "../test_utils/vcast_utils";
+
+const mcpUpdateHint =
+  "This VectorCAST installation includes MCP servers. Update VS Code to 1.101 or newer to use them in chat automatically.";
 
 // The e2e tests run on the oldest VS Code that the extension supports, which
 // has no MCP API. There the extension cannot offer the MCP servers of the
-// VectorCAST installation to the chat, it tells the user to update instead.
+// VectorCAST installation to the chat, it tells the user once to update
+// instead. The extension decides that when it starts, so each case below
+// starts it again, and the case without MCP servers comes first, before the
+// hint has been shown.
 describe("vTypeCheck VS Code Extension", () => {
   let workbench: Workbench;
   let installation: string;
@@ -28,7 +35,6 @@ describe("vTypeCheck VS Code Extension", () => {
       "reqs2x-mcp-server",
       "docs-mcp-server",
     ]);
-    setInstallationLocation(installation);
   });
 
   after(async () => {
@@ -43,25 +49,32 @@ describe("vTypeCheck VS Code Extension", () => {
     );
   });
 
+  it("should not suggest updating VS Code when the installation has no MCP servers", async () => {
+    await updateTestID();
+
+    // The VectorCAST releases we test with do not ship MCP servers
+    await activateExtension();
+
+    expect(await isNotificationShown(mcpUpdateHint)).toBe(false);
+  });
+
   it("should suggest updating VS Code when the installation has MCP servers", async () => {
     await updateTestID();
 
+    setInstallationLocation(installation);
+    await reloadWindow();
     await activateExtension();
 
-    await browser.waitUntil(
-      async () => (await getNotificationMessages()).includes(mcpUpdateHint),
-      { timeout: TIMEOUT, timeoutMsg: "The hint to update VS Code is missing" }
-    );
+    await waitForNotification(mcpUpdateHint, TIMEOUT);
   });
 
   it("should not suggest updating VS Code a second time", async () => {
     await updateTestID();
 
-    await (await workbench.openNotificationsCenter()).clearAllNotifications();
     await reloadWindow();
     await activateExtension();
 
-    expect(await getNotificationMessages()).not.toContain(mcpUpdateHint);
+    expect(await isNotificationShown(mcpUpdateHint)).toBe(false);
   });
 
   it("should still start the extension on a VS Code without the MCP API", async () => {
