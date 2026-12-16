@@ -17,6 +17,17 @@ function dumpGhaMatrix() {
   const versions: string[] = JSON.parse(versionsJson);
   let result: { version: string; group: string }[] = [];
 
+  // Determine the latest release in the matrix (compare by year, then sp
+  // number). The "mcp_servers" group is added for that version only.
+  const versionRank = (v: string): number => {
+    const match = /(\d{4})sp(\d+)/.exec(v);
+    return match ? Number(match[1]) * 1000 + Number(match[2]) : 0;
+  };
+  const latestVersion = versions.reduce(
+    (latest, v) => (versionRank(v) > versionRank(latest) ? v : latest),
+    versions[0]
+  );
+
   // build the matrix with filter if PRIORITIZE_SPEC_GROUP is defined
   versions.forEach((version) => {
     const year = Number(version.slice(0, 4));
@@ -30,6 +41,11 @@ function dumpGhaMatrix() {
       // can resolve them, but they are dispatched to the matrix for those
       // versions only.
       if ((group === "ada" || group === "ada_project") && year < 2026) {
+        return;
+      }
+      // The MCP servers do not depend on the VectorCAST release, so they are
+      // dispatched for the latest release in the matrix only.
+      if (group === "mcp_servers" && version !== latestVersion) {
         return;
       }
       // If prioritizedGroups is set, only include groups that contain one of the names in the list
