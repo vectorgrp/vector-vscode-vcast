@@ -78,6 +78,12 @@ if [ "$GITHUB_ACTIONS" = "true" ] || [ "$TESTING_IN_CONTAINER" = "True" ] ; then
       if [ -f output.txt ] ; then
         export LANG="C.UTF-8"
         python3 get_e2e_summary_for_gh_actions.py output.txt
+        # wdio prints "Spec Files:" when the specs have finished. Without that
+        # line there is no test result, and the job must not pass.
+        if ! grep -q "Spec Files:" output.txt; then
+            echo "::error::No e2e test results: wdio stopped before the specs finished"
+            exit 1
+        fi
         failed_tests=$(sed -n 's/.*Spec Files:.* \([0-9]\+\) failed,.*/\1/p' output.txt)
         for failed in $failed_tests; do
             if [[ $failed -ne 0 ]]; then

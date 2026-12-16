@@ -9,6 +9,7 @@ import {
   executeContextMenuAction,
   getViewContent,
   updateTestID,
+  waitForNotification,
 } from "../test_utils/vcast_utils";
 import { TIMEOUT } from "../test_utils/vcast_utils";
 
@@ -290,13 +291,9 @@ describe("vTypeCheck VS Code Extension", () => {
     // notification only once the script is loaded and the test tree is
     // refreshed, which the next step relies on. The output view cannot be
     // polled instead: loading the script switches its channel.
-    await workbench.openNotificationsCenter();
-    await browser.waitUntil(
-      async () =>
-        $(
-          "aria/Successfully generated tests for the requirements!"
-        ).isExisting(),
-      { timeout: 900_000 }
+    await waitForNotification(
+      "Successfully generated tests for the requirements!",
+      900_000
     );
     console.log(await outputView.getText());
   });

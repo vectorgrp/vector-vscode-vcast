@@ -2,8 +2,16 @@
 // if running on vistr server
 import path from "node:path";
 import { URL } from "node:url";
-import { exec, spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { exec, execSync, spawn } from "node:child_process";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { request } from "node:http";
 import { promisify } from "node:util";
 import {
   type ProxyTypes,
@@ -81,6 +89,520 @@ const proxyObject: ProxyObject = {
 };
 const groupName =
   process.env.RUN_BY_GROUP === "True" ? process.env.RUN_GROUP_NAME : null;
+
+// Every spec starts with these two tests, which only bring up VS Code and the
+// extension. On the CI runners VS Code sometimes stalls there, and without a
+// limit of their own the test sits until the 20 minute mocha timeout. Their
+// waits are bounded by TIMEOUT (240 s) each, so 5 minutes is enough for a
+// start-up that is going to finish.
+const START_UP_TESTS = new Set([
+  "test 1: should be able to load VS Code",
+  "should activate vcastAdapter",
+]);
+const START_UP_TIMEOUT = 300_000;
+
+// On the CI runners VS Code sometimes stops responding or loses its window,
+// so far always while it starts up for a spec. To find out why, this prints
+// what the runner looks like before each spec starts and when a test fails:
+// the load of the host, the shared memory Chromium draws on (/dev/shm, small
+// in a container unless it is sized), the memory, the five busiest processes
+// and every process of VS Code, VectorCAST and Reqs2X (before a spec starts
+// those are left over from the spec before). For the tools the whole command
+// follows, which tells the call one of them is waiting in.
+const TOOL_PROCESSES =
+  "clicast|vpython|manage|atg|reqs2|code2reqs|tests2check|llm2check";
+function printRunnerState(when: string) {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    // The title of a test is part of `when`, so it stays out of the command:
+    // a quote in it would end up as shell syntax.
+    console.log(
+      `Runner state ${when}: ` +
+        execSync(
+          'echo "load average ($(nproc) CPUs) $(cat /proc/loadavg)"; ' +
+            "df -m /dev/shm | tail -n 1; free -m | sed -n 2p; " +
+            "ps -eo pid,ppid,stat,etime,pcpu,pmem,comm --sort=-pcpu | " +
+            `awk 'NR <= 6 || $7 ~ /^(code|chromedriver|Xvfb|python|${TOOL_PROCESSES})/'; ` +
+            "ps -eo pid,args | " +
+            `awk '{ n = split($2, name, "/") } name[n] ~ /^(${TOOL_PROCESSES})/' | ` +
+            "cut -c1-240",
+          { encoding: "utf8", timeout: 10_000 }
+        ).trimEnd()
+    );
+  } catch (error) {
+    console.log(`Could not read the state of the runner: ${error}`);
+  }
+}
+
+// The WebDriver commands of the running test: how often each one was sent and
+// the last ones, printed when the test fails. A test that sits until its
+// timeout while VS Code is alive is going round in a loop, and this shows
+// which one.
+const commandCounts = new Map<string, number>();
+const lastCommands: Array<{ time: string; text: string; times: number }> = [];
+const LAST_COMMANDS = 40;
+// Only selectors are printed. Other arguments can be text that is typed in,
+// an API key for one.
+const SELECTOR_COMMANDS = new Set([
+  "$",
+  "$$",
+  "findElement",
+  "findElements",
+  "findElementFromElement",
+  "findElementsFromElement",
+]);
+
+function recordCommand(commandName: string, args: unknown[], error?: Error) {
+  commandCounts.set(commandName, (commandCounts.get(commandName) ?? 0) + 1);
+  const selector = SELECTOR_COMMANDS.has(commandName)
+    ? ` ${JSON.stringify(args)?.slice(0, 120)}`
+    : "";
+  const failure = error
+    ? ` -> ${String(error.message).split("\n")[0].slice(0, 160)}`
+    : "";
+  const text = `${commandName}${selector}${failure}`;
+  const last = lastCommands.at(-1);
+  if (last?.text === text) {
+    last.times++;
+    return;
+  }
+  lastCommands.push({
+    time: new Date().toISOString().slice(11, 23),
+    text,
+    times: 1,
+  });
+  if (lastCommands.length > LAST_COMMANDS) {
+    lastCommands.shift();
+  }
+}
+
+// What the VS Code window shows when a test fails: whether it has the focus,
+// what is focused, and any quick input, dialog or notification that is open.
+// Text typed into fields is not part of it.
+async function printWorkbenchState() {
+  try {
+    const state = await browser.execute(() => {
+      const text = (element: Element | null) =>
+        (element?.textContent ?? "").trim().slice(0, 200);
+      const shown = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (element) => element.offsetParent !== null
+        );
+      const active = document.activeElement;
+      return {
+        title: document.title,
+        hasFocus: document.hasFocus(),
+        visibility: document.visibilityState,
+        activeElement: active
+          ? `${active.tagName} class="${active.className}" aria-label="${
+              active.getAttribute("aria-label") ?? ""
+            }"`.slice(0, 200)
+          : "none",
+        quickInput: shown(".quick-input-widget").map(text),
+        dialogs: shown(".monaco-dialog-box").map(text),
+        // Both the ones popping up and the ones in the notification center.
+        notifications: shown(".notification-list-item").map(text),
+        // An operation still under way whose notification was closed shows
+        // its progress here.
+        statusBar: shown(".statusbar-item")
+          .map(text)
+          .filter((item) => item.length > 0),
+        selectBoxes: Array.from(document.querySelectorAll("select")).map(
+          (select) =>
+            `title="${select.title}" options=${select.options.length} shown=${
+              select.offsetParent !== null
+            }`
+        ),
+      };
+    });
+    console.log(`Workbench state: ${JSON.stringify(state, null, 2)}`);
+
+    // A notification that popped up and was not answered disappears after a
+    // few seconds, but stays in the notification center, and an extension that
+    // asked a question with it keeps waiting. Opening the center lists those,
+    // and puts them on the screenshot that is taken next.
+    await browser.executeWorkbench(async (vscode) => {
+      await vscode.commands.executeCommand("notifications.showList");
+    });
+    await browser.pause(500);
+    const waiting = await browser.execute(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".notifications-center .notification-list-item"
+        )
+      ).map((item) => (item.textContent ?? "").trim().slice(0, 300))
+    );
+    console.log(
+      `Notifications in the notification center: ${JSON.stringify(waiting, null, 2)}`
+    );
+  } catch (error) {
+    console.log(`Could not read the workbench state: ${error}`);
+  }
+}
+
+// What the extension did before a test failed. VS Code keeps every output
+// channel of an extension as a file in its log folder. The extension's own
+// channel lists each command it ran (verbose logging is on for the tests), and
+// the Reqs2X channel holds what the Reqs2X tools printed. The output view is
+// not read for this: it only shows the channel that is selected. The log of
+// the extension host is in the same folder, and the log of the data server,
+// when it runs, is in the workspace.
+const OUTPUT_CHANNEL_LINES = 80;
+const lastLines = (text: string, secrets: string[]) => {
+  let shownText = text;
+  for (const secret of secrets) {
+    shownText = shownText.split(secret).join("***");
+  }
+  const lines = shownText.trimEnd().split("\n");
+  return (
+    `${lines.length} lines, the last ones:\n` +
+    lines
+      .slice(-OUTPUT_CHANNEL_LINES)
+      .map((line) => line.slice(0, 300))
+      .join("\n")
+  );
+};
+async function printOutputChannels() {
+  // The credentials of the LLM provider must not get into the log.
+  const secrets = [
+    process.env.OPENAI_API_KEY,
+    process.env.AZURE_BASE_URL,
+  ].filter((secret) => secret && secret.length > 4);
+  try {
+    const serverLog = await readFile(
+      path.join(__dirname, "vcastTutorial", "vcastDataServer.log"),
+      "utf8"
+    );
+    console.log(`Log of the data server, ${lastLines(serverLog, secrets)}`);
+  } catch {
+    // The data server did not run.
+  }
+  try {
+    const chromeOptions = (
+      browser.requestedCapabilities as Record<string, { args?: string[] }>
+    )["goog:chromeOptions"];
+    const userDataDirOption = "--user-data-dir=";
+    const userDataDir = chromeOptions?.args
+      ?.find((argument) => argument.startsWith(userDataDirOption))
+      ?.slice(userDataDirOption.length);
+    if (!userDataDir) {
+      console.log("Could not find the log folder of VS Code");
+      return;
+    }
+    const logDir = path.join(userDataDir, "logs");
+    const sessions = await readdir(logDir);
+    // Everything is read first and printed afterwards, in a fixed order.
+    const logs = await Promise.all(
+      sessions.map(async (session) => {
+        const extensionHostDir = path.join(
+          logDir,
+          session,
+          "window1",
+          "exthost"
+        );
+        // An error that an extension did not handle is written here.
+        const hostLog = await readFile(
+          path.join(extensionHostDir, "exthost.log"),
+          "utf8"
+        ).catch(() => "");
+        const folders = await readdir(extensionHostDir);
+        const channels = await Promise.all(
+          folders
+            .filter((folder) => folder.startsWith("output_logging_"))
+            .map(async (folder) => {
+              const files = await readdir(path.join(extensionHostDir, folder));
+              return Promise.all(
+                files
+                  .filter((file) => file.includes("VectorCAST"))
+                  .map(async (file) => ({
+                    file,
+                    text: await readFile(
+                      path.join(extensionHostDir, folder, file),
+                      "utf8"
+                    ),
+                  }))
+              );
+            })
+        );
+        return { hostLog, channels: channels.flat() };
+      })
+    );
+    for (const { hostLog, channels } of logs) {
+      // The indented lines are a list of the built-in extensions.
+      const shownLog = hostLog
+        .split("\n")
+        .filter((line) => !line.startsWith("\t"))
+        .join("\n");
+      console.log(`Log of the extension host, ${lastLines(shownLog, secrets)}`);
+      for (const { file, text } of channels) {
+        console.log(`Output channel "${file}", ${lastLines(text, secrets)}`);
+      }
+    }
+  } catch (error) {
+    console.log(`Could not read the output channels: ${error}`);
+  }
+}
+
+// What the extension is waiting for when a test fails. The extension runs in
+// VS Code's extension host, a Node process, and so does a function given to
+// executeWorkbench. It lists what that process has open: a request to the
+// data server that got no answer is a socket to the server's port, a tool
+// that did not return is a child process. A data server that is stuck in a
+// request does not answer a ping either, and on Linux the connections of its
+// port tell whether one waits to be accepted or to be read, and who holds it.
+const TCP_STATES = [
+  "",
+  "established",
+  "connecting",
+  "connecting",
+  "closing",
+  "closing",
+  "closed",
+  "closed",
+  "closed by the other side",
+  "closing",
+  "listening",
+  "closing",
+];
+
+async function printWaitingState() {
+  // The credentials of the LLM provider must not get into the log.
+  const secrets = [
+    process.env.OPENAI_API_KEY,
+    process.env.AZURE_BASE_URL,
+  ].filter((secret) => secret && secret.length > 4);
+  try {
+    const host = await browser.executeWorkbench((vscode) => {
+      type Handle = {
+        constructor?: { name?: string };
+        remoteAddress?: string;
+        remotePort?: number;
+        localPort?: number;
+        bytesWritten?: number;
+        bytesRead?: number;
+        pid?: number;
+        spawnargs?: string[];
+      };
+      const node = process as unknown as {
+        _getActiveHandles(): Handle[];
+        getActiveResourcesInfo?(): string[];
+      };
+      const describe = (handle: Handle) => {
+        const kind = handle?.constructor?.name ?? typeof handle;
+        if (handle?.remotePort) {
+          return (
+            `${kind} to ${handle.remoteAddress}:${handle.remotePort} ` +
+            `from port ${handle.localPort}, ${handle.bytesWritten} bytes ` +
+            `sent, ${handle.bytesRead} received`
+          );
+        }
+        if (handle?.spawnargs) {
+          return `${kind} ${handle.pid}: ${handle.spawnargs.join(" ")}`.slice(
+            0,
+            240
+          );
+        }
+        return kind;
+      };
+      return {
+        activeEditor:
+          vscode.window.activeTextEditor?.document.uri.toString() ?? "none",
+        handles: node._getActiveHandles().map(describe),
+        // Everything that keeps the process busy, timers and file and
+        // network requests under way included.
+        resources: node.getActiveResourcesInfo?.() ?? [],
+      };
+    });
+    const counted = (items: string[]) =>
+      [...new Set(items)].map(
+        (item) => `${items.filter((other) => other === item).length} x ${item}`
+      );
+    let handles = counted(host.handles).join("\n  ");
+    for (const secret of secrets) {
+      handles = handles.split(secret).join("***");
+    }
+    console.log(
+      `Extension host: active editor ${host.activeEditor}, active ` +
+        `resources: ${counted(host.resources).join(", ")}, open handles:\n` +
+        `  ${handles}`
+    );
+  } catch (error) {
+    console.log(`Could not read the state of the extension host: ${error}`);
+  }
+
+  let port: number;
+  try {
+    const serverLog = await readFile(
+      path.join(__dirname, "vcastTutorial", "vcastDataServer.log"),
+      "utf8"
+    );
+    port = Number(/port: (\d+)/.exec(serverLog)?.[1]);
+  } catch {
+    // The data server did not run.
+    return;
+  }
+  if (!port) {
+    return;
+  }
+  const started = Date.now();
+  const answer = await new Promise<string>((resolve) => {
+    const ping = request(
+      { host: "127.0.0.1", port, path: "/ping", method: "POST", timeout: 5000 },
+      (response) => {
+        response.resume();
+        response.on("end", () =>
+          resolve(`answered a ping after ${Date.now() - started} ms`)
+        );
+      }
+    );
+    ping.on("timeout", () => {
+      ping.destroy();
+      resolve("did not answer a ping within 5 seconds");
+    });
+    ping.on("error", (error) => resolve(`could not be reached: ${error}`));
+    ping.end();
+  });
+  console.log(`Data server on port ${port} ${answer}`);
+
+  if (process.platform !== "linux") {
+    return;
+  }
+  try {
+    const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
+    // The sockets each process holds, as [socket, "pid name"].
+    const sockets = await Promise.all(
+      pids.map(async (pid): Promise<Array<[string, string]>> => {
+        try {
+          const command = await readFile(`/proc/${pid}/cmdline`, "utf8");
+          const owner = `${pid} ${path.basename(command.split("\0")[0])}`;
+          const descriptors = await readdir(`/proc/${pid}/fd`);
+          const targets = await Promise.all(
+            descriptors.map((descriptor) =>
+              readlink(`/proc/${pid}/fd/${descriptor}`).catch(() => "")
+            )
+          );
+          return targets
+            .filter((target) => target.startsWith("socket:"))
+            .map((target) => [target, owner]);
+        } catch {
+          // The process has ended, or it is not ours to look into.
+          return [];
+        }
+      })
+    );
+    const socketOwners = new Map<string, string>(sockets.flat());
+    const portInHex = port.toString(16).toUpperCase().padStart(4, "0");
+    const portOf = (address: string) =>
+      Number.parseInt(address.split(":")[1], 16);
+    const tables = await Promise.all(
+      ["/proc/net/tcp", "/proc/net/tcp6"].map((table) =>
+        readFile(table, "utf8").catch(() => "")
+      )
+    );
+    for (const row of tables.flatMap((table) => table.split("\n").slice(1))) {
+      const [, local, remote, state, queues, , , , , inode] = row
+        .trim()
+        .split(/\s+/);
+      const stateName = TCP_STATES[Number.parseInt(state, 16)] ?? state;
+      if (
+        stateName === "closed" ||
+        !(local?.endsWith(`:${portInHex}`) || remote?.endsWith(`:${portInHex}`))
+      ) {
+        continue;
+      }
+      // The receive queue of the listening one counts the connections that
+      // wait to be accepted, the one of the others the bytes not read yet.
+      const holder = socketOwners.get(`socket:[${inode}]`) ?? "no process";
+      console.log(
+        `Connection of port ${portOf(local)} with port ${portOf(remote)}: ` +
+          `${stateName}, send and receive queue ${queues}, held by ${holder}`
+      );
+    }
+  } catch (error) {
+    console.log(`Could not read the state of the data server: ${error}`);
+  }
+}
+
+function printCommands() {
+  const counts = [...commandCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name}: ${count}`)
+    .join(", ");
+  console.log(`WebDriver commands of the failed test: ${counts}`);
+  console.log(
+    `The last ones:\n${lastCommands
+      .map(
+        ({ time, text, times }) =>
+          `${time} ${text}${times > 1 ? ` (x${times})` : ""}`
+      )
+      .join("\n")}`
+  );
+}
+
+// Fixes a defect of webdriverio 8.21.0 in the installed package, before the
+// first spec starts. It does nothing when the fix is already in place.
+//
+// The defect: all elements that one `$$` call returns share the object that
+// holds their commands, and creating an element wraps every command in it once
+// more. The n-th element of a list so ends up with n retry layers around each
+// command. When such an element has gone stale (VS Code rebuilt the list), each
+// layer looks the element up again and retries, and the retry of the protocol
+// command still carries the old element id. Reading one attribute then takes
+// 2^n look-ups: 30 ms for the first element of a list, 30 s for the tenth and
+// hours for the seventeenth.
+//
+// That is what stalled e2e jobs at random: wdio-vscode-service reads the output
+// channels and the rows of a tree through `$$`, and VS Code rebuilds those
+// lists whenever a channel is added or the tree is refreshed. A test that was
+// reading the list at that moment sat until its timeout, most often in "should
+// activate vcastAdapter" of a spec that starts with an environment in the
+// workspace, where the extension adds its channels while the test reads them.
+//
+// The fix gives every element of a list its own copy of the command
+// descriptors, so each command is wrapped once, as for an element from `$`.
+async function fixStaleElementRetries() {
+  const packageDir = path.join(__dirname, "..", "node_modules", "webdriverio");
+  const file = path.join(packageDir, "build", "utils", "getElementObject.js");
+  const marker = "// fixed by fixStaleElementRetries in wdio.conf.ts";
+  const original = /^ {8}\}, propertiesObject\);$/m;
+  const fixed =
+    "        }, Object.fromEntries(Object.entries(propertiesObject).map(" +
+    `([name, descriptor]) => [name, { ...descriptor }]))); ${marker}`;
+
+  // Without the fix the tests stall at random again, so the run is stopped
+  // here. An error thrown from onPrepare would only be written to
+  // trace/wdio.log and the tests would start anyway.
+  const stopRun = (reason: string): never => {
+    console.error(`fixStaleElementRetries: ${reason}`);
+    process.exit(1);
+  };
+
+  let source: string;
+  let version: string;
+  try {
+    source = await readFile(file, "utf8");
+    version = JSON.parse(
+      await readFile(path.join(packageDir, "package.json"), "utf8")
+    ).version;
+  } catch (error) {
+    return stopRun(`cannot read the installed webdriverio: ${error}`);
+  }
+  if (source.includes(marker)) {
+    return;
+  }
+  if (!original.test(source)) {
+    return stopRun(
+      `webdriverio ${version} does not have the code this fix is written for ` +
+        "(8.21.0). Check whether the elements of a `$$` result still share " +
+        "their command descriptors (getElements in " +
+        "build/utils/getElementObject.js) and adapt or remove the fix."
+    );
+  }
+  await writeFile(file, source.replace(original, fixed));
+  console.log(`Fixed the stale element retries of webdriverio ${version}`);
+}
 
 export const config: Options.Testrunner = {
   //
@@ -316,8 +838,11 @@ export const config: Options.Testrunner = {
    * @param {Array.<Object>} capabilities list of capabilities details
    */
   async onPrepare(config, capabilities) {
+    await fixStaleElementRetries();
+
     let vectorcastDir: string;
     let clicastExecutablePath: string;
+    let groupUsesDataServer = false;
     let testInputEnvPath: string;
     let codedTestsPath: string;
     // Populated with the Ada tutorial sources (manager.adb, database.adb, ...)
@@ -419,6 +944,21 @@ export const config: Options.Testrunner = {
           `cp -r ${path.join(testInputManage, "*")} ${destFolder}`
         );
       }
+
+      // Whether the group runs with the data server is a setting, and a
+      // setting has to be in the workspace to take effect. prepareConfig writes
+      // the settings next to the inputs of the other groups, which are not
+      // copied here. Verbose logging is left out on purpose: the manage specs
+      // wait for lines in the output view, which only holds the lines it
+      // shows, and the additional lines scroll those out before a test looks.
+      const settingsFolder = path.join(destFolder, ".vscode");
+      await mkdir(settingsFolder, { recursive: true });
+      await writeFile(
+        path.join(settingsFolder, "settings.json"),
+        JSON.stringify({
+          "vectorcastTestExplorer.useDataServer": groupUsesDataServer,
+        })
+      );
     }
 
     /**
@@ -495,22 +1035,25 @@ export const config: Options.Testrunner = {
 
       let vcastRoot = await getVcastRoot();
       const toolVersion = await getToolVersion();
-      let coded_mock_different_env_version: string;
-      if (toolVersion == 26) {
-        coded_mock_different_env_version = "2026sp1";
-      } else if (toolVersion == 25) {
-        coded_mock_different_env_version = "2025sp0";
-      } else {
-        coded_mock_different_env_version = "2024sp1";
-      }
+      // Per major version: the release that builds the environment for
+      // coded_mock_different_env, and the release that opens it in the end.
+      // A major version without an entry (27 has a single release so far)
+      // stays on the release under test; opening its environment with an
+      // older major version fails.
+      const releasesByVersion: Record<
+        number,
+        { buildWith: string; switchTo: string }
+      > = {
+        24: { buildWith: "2024sp1", switchTo: "2024sp4" },
+        25: { buildWith: "2025sp0", switchTo: "2025sp1" },
+        26: { buildWith: "2026sp1", switchTo: "2026sp1" },
+      };
+      const releases = releasesByVersion[toolVersion];
 
       // Look up what testing group called this function (coded_mock_different_env or import_coded_test) and
       // and set the required releases accordingly
-      if (process.env.SWITCH_ENV_AT_THE_END) {
-        process.env.VECTORCAST_DIR = path.join(
-          vcastRoot,
-          coded_mock_different_env_version
-        );
+      if (process.env.SWITCH_ENV_AT_THE_END && releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.buildWith);
 
         // Because we remove release from path in the setup --> Add the old version to PATH
         const currentPath = process.env.PATH || "";
@@ -606,12 +1149,8 @@ TEST.END`;
       await executeCommand(setEnviro);
       await executeCommand(runTest);
 
-      if (toolVersion == 26) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2026sp1");
-      } else if (toolVersion == 25) {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2025sp1");
-      } else {
-        process.env.VECTORCAST_DIR = path.join(vcastRoot, "2024sp4");
+      if (releases) {
+        process.env.VECTORCAST_DIR = path.join(vcastRoot, releases.switchTo);
       }
     }
 
@@ -902,7 +1441,8 @@ ENVIRO.END
 
       // Check if VCAST_USE_PYTHON is defined and if the server is runnable
       // If the version is < 24sp4 ... we set the useDataServer false either way.
-      const useDataServer = `"vectorcastTestExplorer.useDataServer": ${isServerRunnable && !process.env.VCAST_USE_PYTHON}`;
+      groupUsesDataServer = isServerRunnable && !process.env.VCAST_USE_PYTHON;
+      const useDataServer = `"vectorcastTestExplorer.useDataServer": ${groupUsesDataServer}`;
 
       // Build the content of settings.json based on the environment
       let settingsContent = `{ "vectorcastTestExplorer.verboseLogging": true, ${useDataServer} }`;
@@ -1175,8 +1715,9 @@ ENVIRO.END
    * @param {Array.<String>} specs List of spec file paths that are to be run
    * @param {String} cid worker id (e.g. 0-0)
    */
-  // beforeSession: function (config, capabilities, specs, cid) {
-  // },
+  beforeSession(config, capabilities, specs, cid) {
+    printRunnerState("before the spec starts");
+  },
   /**
    * Gets executed before test execution begins. At this point you can access to all global
    * variables like `browser`. It is the perfect place to define custom commands.
@@ -1203,8 +1744,13 @@ ENVIRO.END
   /**
    * Function to be executed before a test (in Mocha/Jasmine) starts.
    */
-  // beforeTest: function (test, context) {
-  // },
+  beforeTest(test, context) {
+    commandCounts.clear();
+    lastCommands.length = 0;
+    if (START_UP_TESTS.has(test.title)) {
+      context.timeout(START_UP_TIMEOUT);
+    }
+  },
   /**
    * Hook that gets executed _before_ a hook within the suite starts (e.g. runs before calling
    * beforeEach in Mocha)
@@ -1236,6 +1782,11 @@ ENVIRO.END
 
     // Take a screenshot anytime a test fails and throws an error
     if (error) {
+      printRunnerState(`when "${test.title}" failed`);
+      printCommands();
+      await printWorkbenchState();
+      await printWaitingState();
+      await printOutputChannels();
       browser.takeScreenshot();
       const testID = process.env.E2E_TEST_ID;
       const filename = `error in test ${testID} ${test.title}.png`;
@@ -1256,8 +1807,9 @@ ENVIRO.END
    * @param {Number} result 0 - command success, 1 - command error
    * @param {Object} error error object if any
    */
-  // afterCommand: function (commandName, args, result, error) {
-  // },
+  afterCommand(commandName, args, result, error) {
+    recordCommand(commandName, args, error);
+  },
   /**
    * Gets executed after all tests are done. You still have access to all global variables from
    * the test.

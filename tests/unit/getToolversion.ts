@@ -128,15 +128,21 @@ export async function checkForServerRunnability(
   try {
     const toolVersion: string = fs.readFileSync(toolVersionPath, "utf8").trim();
 
-    const [majorVersionString, spPart] = toolVersion.split(".sp");
+    // "24.sp7 (02/06/25)". The first release of a year has no service pack
+    // part ("25 (02/24/25)"), and neither has a development build
+    // ("27 revision a924d84 (11/24/26)"): those count as service pack 0.
+    const match = /^(\d+)(?:\.sp(\d+))?/.exec(toolVersion);
+    if (!match) {
+      console.error(
+        `Error: could not parse a version number from "${toolVersion}"`
+      );
+      return false;
+    }
 
-    // The version number
-    const majorVersion = Number(majorVersionString);
+    const majorVersion = Number(match[1]);
+    const spVersion = Number(match[2] ?? 0);
 
-    // Split away the date (e.g., "4 (08/26/24)" --> "4")
-    const spVersion = Number(spPart.split(" ")[0]);
-
-    console.log(`Version: ${majorVersionString}`);
+    console.log(`Version: ${majorVersion}`);
     console.log(`Sub-Version: ${spVersion}`);
 
     // Check if major version and sp version meet the criteria

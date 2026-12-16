@@ -17,18 +17,6 @@ function dumpGhaMatrix() {
   const versions: string[] = JSON.parse(versionsJson);
   let result: { version: string; group: string }[] = [];
 
-  // Determine the latest release in the matrix (compare by year, then sp
-  // number). Ada is only validated on the latest release, so the "ada" group is
-  // added for that version only.
-  const versionRank = (v: string): number => {
-    const match = /(\d{4})sp(\d+)/.exec(v);
-    return match ? Number(match[1]) * 1000 + Number(match[2]) : 0;
-  };
-  const latestVersion = versions.reduce(
-    (latest, v) => (versionRank(v) > versionRank(latest) ? v : latest),
-    versions[0]
-  );
-
   // build the matrix with filter if PRIORITIZE_SPEC_GROUP is defined
   versions.forEach((version) => {
     const year = Number(version.slice(0, 4));
@@ -37,15 +25,11 @@ function dumpGhaMatrix() {
     const specs = getSpecGroups(is2024OrHigher, is2025OrHigher);
 
     Object.keys(specs).forEach((group) => {
-      // The Ada specs (free env + managed project) are only validated on the
-      // latest release (the version the Ada integration targets), so skip them
-      // for every other version. The groups are always defined in specs_config
-      // so the runner can resolve them, but they are dispatched to the matrix
-      // for the latest version only.
-      if (
-        (group === "ada" || group === "ada_project") &&
-        version !== latestVersion
-      ) {
+      // The Ada specs (free env + managed project) run on the releases from
+      // 2026 on. The groups are always defined in specs_config so the runner
+      // can resolve them, but they are dispatched to the matrix for those
+      // versions only.
+      if ((group === "ada" || group === "ada_project") && year < 2026) {
         return;
       }
       // If prioritizedGroups is set, only include groups that contain one of the names in the list

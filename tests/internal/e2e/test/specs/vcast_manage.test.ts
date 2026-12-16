@@ -13,6 +13,7 @@ import {
   updateTestID,
   getViewContent,
   executeContextMenuAction,
+  clickNotificationButton,
   insertStringToInput,
   checkElementExistsInHTML,
   getNodeText,
@@ -657,12 +658,19 @@ describe("vTypeCheck VS Code Extension", () => {
     await waitForEnvSuffix(outputView, "BAR");
     await waitForEnvSuffix(outputView, "QUACK");
 
-    // Need to wait because there are more than one "Processing environment data for" messages
-    await browser.pause(2000);
-
+    // The extension empties the tree and builds it again, and adds a testsuite
+    // without environments last, after the messages above. Those can also be
+    // the ones of the refresh that follows Build/Execute, so wait for the node.
     console.log("Checking if Testsuite node GreyBox is in tree");
-    const testsuiteNode = await findTreeNodeAtLevel(2, "GreyBox");
-    expect(testsuiteNode).toBeDefined();
+    await browser.waitUntil(
+      async () => (await findTreeNodeAtLevel(2, "GreyBox")) !== undefined,
+      {
+        timeout: TIMEOUT,
+        interval: 500,
+        timeoutMsg:
+          'Expected Testsuite node "GreyBox" to be in the tree within timeout',
+      }
+    );
   });
 
   it("testing deleting a Testsuite", async () => {
@@ -861,25 +869,7 @@ describe("vTypeCheck VS Code Extension", () => {
     );
 
     console.log("Confirming Notifications to delete the Environment");
-
-    // Wait for the notification to be generated (exist in DOM)
-    const vcastNotificationSelector =
-      "aria/VectorCAST Test Explorer (Extension)";
-    const pendingNotification = await $(vcastNotificationSelector);
-    await browser.takeScreenshot();
-    await browser.saveScreenshot("info_clicked_on_delete.png");
-
-    // Navigate to the Delete button
-    const vcastNotification = await $(vcastNotificationSelector).$("..");
-    const deleteAction = await vcastNotification.$("aria/Delete");
-
-    // Wait for the button to be Clickable (handles animation/obscuring)
-    await deleteAction.waitForClickable({
-      timeout: TIMEOUT,
-      timeoutMsg: "Delete button in notification was not interactable",
-    });
-
-    await deleteAction.click();
+    await clickNotificationButton("Delete");
 
     console.log("Checking for Output logs if Environment deletion is finished");
     await browser.waitUntil(
