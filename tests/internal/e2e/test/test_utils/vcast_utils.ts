@@ -1,5 +1,6 @@
 import { promisify } from "node:util";
 import { exec } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import {
   CustomTreeItem,
@@ -2387,4 +2388,133 @@ export async function readAdaGutterIcon(
   } catch (e) {
     return `(no gutter element: ${(e as Error).message})`;
   }
+}
+
+// The MCP servers that VectorCAST installations from 2027 on ship next to
+// clicast
+export const mcpServerNames = [
+  "vcast-mcp-server",
+  "reqs2x-mcp-server",
+  "docs-mcp-server",
+];
+
+/**
+ * Builds a VectorCAST installation that has exactly the given MCP servers,
+ * whether the real one ships them or not: a folder that links to everything
+ * in the real installation except its MCP servers, and adds stand-ins for the
+ * given ones next to clicast.
+ * @param serverNames Names of the MCP servers to add, from mcpServerNames.
+ * @returns Path to the installation folder.
+ */
+export function createInstallationWithMcpServers(
+  serverNames: string[]
+): string {
+  const realInstallation = process.env.VECTORCAST_DIR;
+  if (!realInstallation) {
+    throw new Error("VECTORCAST_DIR is not set");
+  }
+
+  const extension = process.platform === "win32" ? ".exe" : "";
+  const serverFiles = new Set(mcpServerNames.map((name) => name + extension));
+  const installation = fs.mkdtempSync(path.join(os.tmpdir(), "vcast-mcp-"));
+  for (const entry of fs.readdirSync(realInstallation)) {
+    if (!serverFiles.has(entry)) {
+      fs.symlinkSync(
+        path.join(realInstallation, entry),
+        path.join(installation, entry)
+      );
+    }
+  }
+
+  for (const serverName of serverNames) {
+    fs.writeFileSync(
+      path.join(installation, serverName + extension),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 }
+    );
+  }
+
+  return installation;
+}
+
+/**
+ * Points the extension to the given VectorCAST installation, by setting the
+ * installation location in the settings of the test workspace.
+ * @param installation Path to the installation, undefined removes the setting.
+ */
+export async function setInstallationLocation(
+  installation: string | undefined
+) {
+  await browser.executeWorkbench(
+    async (vscode, location: string | undefined) => {
+      await vscode.workspace
+        .getConfiguration("vectorcastTestExplorer")
+        .update(
+          "vectorcastInstallationLocation",
+          location,
+          vscode.ConfigurationTarget.Workspace
+        );
+    },
+    installation
+  );
+}
+
+// wdio-vscode-service 5 sends executeWorkbench to the extension host of the
+// first window only, so after reloadWindow it gets no answer. The helpers
+// below work through the page, so that they work before and after a reload.
+
+/**
+ * Activates the extension with the "VectorCAST Test Explorer: Configure"
+ * command and waits until it has set up the test explorer.
+ */
+export async function activateExtension() {
+  const workbench = await browser.getWorkbench();
+  await workbench.executeQuickPick("VectorCAST Test Explorer: Configure");
+
+  const activityBar = workbench.getActivityBar();
+  await browser.waitUntil(
+    async () => (await activityBar.getViewControl("Testing")) !== undefined,
+    {
+      timeout: TIMEOUT,
+      timeoutMsg: "The extension did not set up the test explorer",
+    }
+  );
+}
+
+/**
+ * Reloads the VS Code window, which starts the extension host again. The
+ * extension is not active afterwards.
+ */
+export async function reloadWindow() {
+  const workbench = await browser.getWorkbench();
+  await workbench.executeQuickPick("Developer: Reload Window");
+  // The reload replaces the whole page, so there is no element to wait for
+  // until the new one is there
+  await browser.pause(5000);
+  await browser.waitUntil(
+    async () =>
+      (await workbench.getActivityBar().getViewControl("Explorer")) !==
+      undefined,
+    { timeout: TIMEOUT, timeoutMsg: "The window did not come back" }
+  );
+}
+
+/**
+ * Tells whether the notification center lists a notification with the given
+ * text. Like waitForNotification, it closes and opens the center to see the
+ * newest notifications.
+ */
+export async function isNotificationListed(text: string): Promise<boolean> {
+  const statusBar = (await browser.getWorkbench()).getStatusBar();
+  await statusBar.closeNotificationsCenter();
+  await statusBar.openNotificationsCenter();
+  return browser.execute(
+    (wanted) =>
+      Array.from(
+        document.querySelectorAll(
+          ".notifications-center .notification-list-item"
+        )
+      ).some((item) => (item.textContent ?? "").includes(wanted)),
+    text
+  );
 }

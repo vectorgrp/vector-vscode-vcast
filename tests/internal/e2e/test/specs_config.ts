@@ -365,6 +365,15 @@ export function getSpecGroups(
     params: {},
   };
 
+  // The MCP servers of a VectorCAST installation. This does not depend on the
+  // VectorCAST release, so get_gha_matrix.ts dispatches the group for the
+  // latest release only.
+  specGroups["mcp_servers"] = {
+    specs: ["./**/**/vcast_mcp_servers.test.ts"],
+    env: { VCAST_USE_PYTHON: "True" },
+    params: {},
+  };
+
   return specGroups;
 }
 
