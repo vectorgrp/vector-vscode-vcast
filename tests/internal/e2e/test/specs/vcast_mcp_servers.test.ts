@@ -5,12 +5,12 @@ import { type Workbench } from "wdio-vscode-service";
 import {
   activateExtension,
   createInstallationWithMcpServers,
-  isNotificationShown,
+  isNotificationListed,
+  mcpServerNames,
   reloadWindow,
   setInstallationLocation,
   TIMEOUT,
   updateTestID,
-  waitForNotification,
 } from "../test_utils/vcast_utils";
 
 const mcpUpdateHint =
@@ -21,25 +21,28 @@ const mcpUpdateHint =
 // VectorCAST installation to the chat, it tells the user once to update
 // instead. The extension decides that when it starts, so each case below
 // starts it again, and the case without MCP servers comes first, before the
-// hint has been shown.
+// hint has been shown. VectorCAST ships the MCP servers from 2027 on, so both
+// cases use an installation built with or without them.
 describe("vTypeCheck VS Code Extension", () => {
   let workbench: Workbench;
-  let installation: string;
+  let withoutServers: string;
+  let withServers: string;
 
   before(async () => {
     workbench = await browser.getWorkbench();
     process.env.E2E_TEST_ID = "0";
 
-    installation = createInstallationWithMcpServers([
-      "vcast-mcp-server",
-      "reqs2x-mcp-server",
-      "docs-mcp-server",
-    ]);
+    withoutServers = createInstallationWithMcpServers([]);
+    withServers = createInstallationWithMcpServers(mcpServerNames);
+    await setInstallationLocation(withoutServers);
   });
 
   after(async () => {
-    setInstallationLocation(undefined);
-    fs.rmSync(installation, { recursive: true, force: true });
+    // The setting cannot be removed here, setInstallationLocation needs
+    // executeWorkbench, which gets no answer after a reload. The workspace is
+    // made again for the next run.
+    fs.rmSync(withoutServers, { recursive: true, force: true });
+    fs.rmSync(withServers, { recursive: true, force: true });
   });
 
   it("test 1: should be able to load VS Code", async () => {
@@ -52,20 +55,23 @@ describe("vTypeCheck VS Code Extension", () => {
   it("should not suggest updating VS Code when the installation has no MCP servers", async () => {
     await updateTestID();
 
-    // The VectorCAST releases we test with do not ship MCP servers
     await activateExtension();
 
-    expect(await isNotificationShown(mcpUpdateHint)).toBe(false);
+    expect(await isNotificationListed(mcpUpdateHint)).toBe(false);
   });
 
   it("should suggest updating VS Code when the installation has MCP servers", async () => {
     await updateTestID();
 
-    setInstallationLocation(installation);
+    await setInstallationLocation(withServers);
     await reloadWindow();
     await activateExtension();
 
-    await waitForNotification(mcpUpdateHint, TIMEOUT);
+    await browser.waitUntil(async () => isNotificationListed(mcpUpdateHint), {
+      timeout: TIMEOUT,
+      interval: 2000,
+      timeoutMsg: "The hint to update VS Code is missing",
+    });
   });
 
   it("should not suggest updating VS Code a second time", async () => {
@@ -74,7 +80,7 @@ describe("vTypeCheck VS Code Extension", () => {
     await reloadWindow();
     await activateExtension();
 
-    expect(await isNotificationShown(mcpUpdateHint)).toBe(false);
+    expect(await isNotificationListed(mcpUpdateHint)).toBe(false);
   });
 
   it("should still start the extension on a VS Code without the MCP API", async () => {
