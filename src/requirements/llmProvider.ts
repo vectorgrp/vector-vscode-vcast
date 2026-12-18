@@ -5,6 +5,7 @@ import { showSettings } from "../utilities";
 import { extractJson } from "../../src-common/commonUtilities";
 import { LLM2CHECK_EXECUTABLE_PATH } from "./requirementsExecutables";
 import { logCliError, logCliOperation } from "./requirementsLog";
+import { setVectorcastDirectory } from "./toolEnvironment";
 
 export interface LLMProviderSettingsResult {
   provider: string | null;
@@ -336,7 +337,7 @@ export async function performLLMProviderUsableCheck(): Promise<boolean> {
  */
 export async function createProcessEnvironment(): Promise<NodeJS.ProcessEnv> {
   const processEnv = { ...process.env };
-  processEnv.VSCODE_VECTORCAST_DIR = vcastInstallationDirectory;
+  setVectorcastDirectory(processEnv, vcastInstallationDirectory);
 
   const gatheredSettings = gatherLLMProviderSettings();
   for (const [k, v] of Object.entries(gatheredSettings.env)) {
