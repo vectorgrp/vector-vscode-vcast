@@ -4,6 +4,8 @@
 
 **ATG Test for Line** (also known as **Get Me Here**) generates a VectorCAST test case that reaches a specific line of your source code. You pick the line, and VectorCAST's Automatic Test Generation (ATG), guided by a large language model, works out the inputs needed to get execution there.
 
+**Availability:** ATG Test for Line requires VectorCAST 2027 (VC27) or later. On earlier releases the menu entry is not shown and the rest of the extension works as usual.
+
 With it you can:
 
 - **Reach an uncovered line** with a single right-click
