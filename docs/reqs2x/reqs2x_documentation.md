@@ -23,6 +23,8 @@ All tools require a configured LLM provider to function. The tools support multi
 
 This manual demonstrates Reqs2x usage workflows from inside this VS-Code extension using the `TUTORIAL_C` demo environment. Before starting, ensure you have the necessary components ready.
 
+To run the Reqs2x tools from the command line instead, see the [Reqs2x CLI Reference](./reqs2x_cli.md).
+
 ## 1. Setup and Installation
 
 
