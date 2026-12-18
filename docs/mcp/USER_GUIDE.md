@@ -4,11 +4,11 @@ This guide covers the installation, configuration, and usage examples for the Ve
 
 # Servers at a Glance
 
-| Server | Binary (Linux / Windows) | Purpose | Tools |
+| Server | Program (Linux / Windows) | Purpose | Tools |
 |--------|--------------------------|---------|-------|
-| **Base** | `vcast-mcp-server-linux` / `.exe` | Core VectorCAST operations: environments, tests, coverage, reports, requirements gateway, Manage projects | ~40 |
-| **Reqs2x** | `reqs2x-mcp-server-linux` / `.exe` | Requirements-driven testing, traceability (ISO 26262, DO-178C) | 13 |
-| **Docs** | `docs-mcp-server-linux` / `.exe` | Search VectorCAST C++ User Guide documentation | 1 |
+| **Base** | `vcast-mcp-server` / `.exe` | Core VectorCAST operations: environments, tests, coverage, reports, requirements gateway, Manage projects | ~40 |
+| **Reqs2x** | `reqs2x-mcp-server` / `.exe` | Requirements-driven testing, traceability (ISO 26262, DO-178C) | 13 |
+| **Docs** | `docs-mcp-server` / `.exe` | Search VectorCAST C++ User Guide documentation | 1 |
 
 ## Which Server Do I Need?
 
@@ -69,21 +69,31 @@ Because the servers communicate with the MCP host exclusively through stdin/stdo
 
 ## Prerequisites
 
-- A **VectorCAST installation** with a valid license. The `clicast` and `vpython` commands must be available on your system `PATH`. Typically this means adding your VectorCAST installation directory (e.g., `/opt/vectorcast` or `C:\VectorCAST`) to `PATH`.
+- **VectorCAST 2027 or later** with a valid license (if Vector sent you a demo release of the servers, see [Demo Release Bundle](#demo-release-bundle)). The `clicast` and `vpython` commands must be available on your system `PATH`. Typically this means adding your VectorCAST installation directory (e.g., `/opt/vectorcast` or `C:\VectorCAST`) to `PATH`.
 - **VSCode 1.102 or higher** (or any other MCP-compatible host).
-- For the **Docs server**: the `VECTORCAST_DIR` environment variable must point to your VectorCAST installation directory (this is separate from the MCP server binary package).
+- For the **Docs server**: the `VECTORCAST_DIR` environment variable must point to your VectorCAST installation directory.
 - For the **Reqs2x server**: your MCP host must support **MCP sampling** for certain AI-powered tools (see [MCP Sampling Requirement](#mcp-sampling-requirement)).
 
-## Binary Package Contents
+## Where the Servers Are
 
-The distribution contains pre-built binaries for each server:
+VectorCAST ships the three servers in its installation directory, next to `clicast`:
 
 | Platform | Files |
 |----------|-------|
-| **Linux** | `vcast-mcp-server-linux`, `reqs2x-mcp-server-linux`, `docs-mcp-server-linux` |
-| **Windows** | `vcast-mcp-server-windows.exe`, `reqs2x-mcp-server-windows.exe`, `docs-mcp-server-windows.exe` |
+| **Linux** | `vcast-mcp-server`, `reqs2x-mcp-server`, `docs-mcp-server` |
+| **Windows** | `vcast-mcp-server.exe`, `reqs2x-mcp-server.exe`, `docs-mcp-server.exe` |
 
-Place the binary package in a directory of your choice (e.g., `/opt/vcast-mcp/` on Linux or `C:\tools\vcast-mcp\` on Windows). This is separate from your VectorCAST installation directory. No Python installation or virtual environment is required.
+The configuration examples in this guide write that directory as `{VECTORCAST_DIR}`. Replace it with the path of your VectorCAST installation (e.g., `/opt/vectorcast` or `C:\VectorCAST`). No Python installation or virtual environment is required.
+
+### Demo Release Bundle
+
+Vector may also send you a demo release of the servers as a separate bundle. The bundle holds the same three programs under the same names, in `mcp-servers-linux.zip` and `mcp-servers-windows.zip`:
+
+1. Unzip the bundle for your platform into a directory of your choice (e.g., `/opt/vcast-mcp` or `C:\tools\vcast-mcp`). On Linux, make sure the files are executable (`chmod +x *-mcp-server`).
+2. In every configuration example, replace `{VECTORCAST_DIR}` **in the server's command** with that directory.
+3. Keep `VECTORCAST_DIR`, `PATH` and every other setting pointing at your VectorCAST installation: the servers still drive `clicast` from there, and the Docs server still reads its documentation.
+
+> **Note:** Earlier demo releases named the programs `vcast-mcp-server-linux` / `vcast-mcp-server-windows.exe` (and likewise for `reqs2x` and `docs`). If your configuration still uses those names, update the paths when you switch to a newer bundle or to the servers in VectorCAST.
 
 ## Configuring VSCode (GitHub Copilot)
 
@@ -97,20 +107,17 @@ Create a file `.vscode/mcp.json` in your workspace. Below is a complete configur
     "servers": {
         "vcast-mcp-server": {
             "type": "stdio",
-            "command": "./vcast-mcp-server-linux",
-            "cwd": "{path-to-binary-package}"
+            "command": "{VECTORCAST_DIR}/vcast-mcp-server"
         },
         "vcast-reqs2x-mcp-server": {
             "type": "stdio",
-            "command": "./reqs2x-mcp-server-linux",
-            "cwd": "{path-to-binary-package}"
+            "command": "{VECTORCAST_DIR}/reqs2x-mcp-server"
         },
         "vcast-docs-mcp-server": {
             "type": "stdio",
-            "command": "./docs-mcp-server-linux",
-            "cwd": "{path-to-binary-package}",
+            "command": "{VECTORCAST_DIR}/docs-mcp-server",
             "env": {
-                "VECTORCAST_DIR": "/path/to/vectorcast/installation"
+                "VECTORCAST_DIR": "{VECTORCAST_DIR}"
             }
         }
     }
@@ -125,27 +132,24 @@ Create a file `.vscode/mcp.json` in your workspace. Below is a complete configur
     "servers": {
         "vcast-mcp-server": {
             "type": "stdio",
-            "command": ".\\vcast-mcp-server-windows.exe",
-            "cwd": "{path-to-binary-package}"
+            "command": "{VECTORCAST_DIR}\\vcast-mcp-server.exe"
         },
         "vcast-reqs2x-mcp-server": {
             "type": "stdio",
-            "command": ".\\reqs2x-mcp-server-windows.exe",
-            "cwd": "{path-to-binary-package}"
+            "command": "{VECTORCAST_DIR}\\reqs2x-mcp-server.exe"
         },
         "vcast-docs-mcp-server": {
             "type": "stdio",
-            "command": ".\\docs-mcp-server-windows.exe",
-            "cwd": "{path-to-binary-package}",
+            "command": "{VECTORCAST_DIR}\\docs-mcp-server.exe",
             "env": {
-                "VECTORCAST_DIR": "C:\\path\\to\\vectorcast\\installation"
+                "VECTORCAST_DIR": "{VECTORCAST_DIR}"
             }
         }
     }
 }
 ```
 
-> **Note:** Replace `{path-to-binary-package}` with the directory where you placed the MCP server binaries (e.g., `/opt/vcast-mcp` or `C:\tools\vcast-mcp`). This is **not** your VectorCAST installation directory. On Windows, use `\\` as the path separator in JSON.
+> **Note:** Replace `{VECTORCAST_DIR}` with your VectorCAST installation directory (see [Where the Servers Are](#where-the-servers-are)). On Windows, use `\\` as the path separator in JSON.
 
 > **Timeouts:** VS Code does not currently expose a configurable MCP timeout — there is no timeout field in `mcp.json` and no corresponding setting. In practice it waits for a tool call to finish instead of aborting after a fixed interval, so long-running VectorCAST operations (environment builds, test runs, ATG, traceability matrices) are not cut short — there is nothing to raise here. This differs from Codex, whose short default timeouts **must** be increased (see [Configuring Codex (VS Code)](#configuring-codex-vs-code)).
 
@@ -183,8 +187,7 @@ By default the Base server uses the **clicast** backend, which generates shell c
 ```jsonc
 "vcast-mcp-server": {
     "type": "stdio",
-    "command": "./vcast-mcp-server-linux",
-    "cwd": "{path-to-binary-package}",
+    "command": "{VECTORCAST_DIR}/vcast-mcp-server",
     "env": {
         "VCAST_MCP_BACKEND": "vcastqt"
     }
@@ -203,8 +206,7 @@ If your model or host has no such facility, or you want the plan on disk for rev
 ```jsonc
 "vcast-mcp-server": {
     "type": "stdio",
-    "command": "./vcast-mcp-server-linux",
-    "cwd": "{path-to-binary-package}",
+    "command": "{VECTORCAST_DIR}/vcast-mcp-server",
     "env": {
         "VCAST_MCP_SOLUTION_PLAN": "1"
     }
@@ -213,12 +215,12 @@ If your model or host has no such facility, or you want the plan on disk for rev
 
 ## Configuring Claude Code
 
-[Claude Code](https://code.claude.com/docs/en/mcp) is Anthropic's CLI coding agent and a fully MCP-compatible host. It connects to the same VectorCAST MCP server binaries; only the configuration mechanism differs from VSCode.
+[Claude Code](https://code.claude.com/docs/en/mcp) is Anthropic's CLI coding agent and a fully MCP-compatible host. It connects to the same VectorCAST MCP servers; only the configuration mechanism differs from VSCode.
 
 Two key differences from the VSCode setup:
 
 - Claude Code reads project-scoped servers from a `.mcp.json` file in your **project root** (not `.vscode/mcp.json`), and the top-level key is **`mcpServers`** (not `servers`).
-- Claude Code's stdio config has **no `cwd` field**. Use an **absolute path** to each server binary in `command` instead of a relative `./binary` + `cwd`. (The VectorCAST server binaries are self-contained and do not depend on a particular working directory.)
+- Claude Code's stdio config has **no `cwd` field**. Use an **absolute path** to each server in `command`, as in the VSCode examples above. (The servers do not depend on a particular working directory.)
 
 You can configure the servers either by writing `.mcp.json` directly or with the `claude mcp add` CLI.
 
@@ -234,20 +236,20 @@ Create a file named `.mcp.json` in the root of your project. Below is a complete
     "mcpServers": {
         "vcast-mcp-server": {
             "type": "stdio",
-            "command": "/opt/vcast-mcp/vcast-mcp-server-linux",
+            "command": "{VECTORCAST_DIR}/vcast-mcp-server",
             "args": []
         },
         "vcast-reqs2x-mcp-server": {
             "type": "stdio",
-            "command": "/opt/vcast-mcp/reqs2x-mcp-server-linux",
+            "command": "{VECTORCAST_DIR}/reqs2x-mcp-server",
             "args": []
         },
         "vcast-docs-mcp-server": {
             "type": "stdio",
-            "command": "/opt/vcast-mcp/docs-mcp-server-linux",
+            "command": "{VECTORCAST_DIR}/docs-mcp-server",
             "args": [],
             "env": {
-                "VECTORCAST_DIR": "/path/to/vectorcast/installation"
+                "VECTORCAST_DIR": "{VECTORCAST_DIR}"
             }
         }
     }
@@ -262,27 +264,27 @@ Create a file named `.mcp.json` in the root of your project. Below is a complete
     "mcpServers": {
         "vcast-mcp-server": {
             "type": "stdio",
-            "command": "C:\\tools\\vcast-mcp\\vcast-mcp-server-windows.exe",
+            "command": "{VECTORCAST_DIR}\\vcast-mcp-server.exe",
             "args": []
         },
         "vcast-reqs2x-mcp-server": {
             "type": "stdio",
-            "command": "C:\\tools\\vcast-mcp\\reqs2x-mcp-server-windows.exe",
+            "command": "{VECTORCAST_DIR}\\reqs2x-mcp-server.exe",
             "args": []
         },
         "vcast-docs-mcp-server": {
             "type": "stdio",
-            "command": "C:\\tools\\vcast-mcp\\docs-mcp-server-windows.exe",
+            "command": "{VECTORCAST_DIR}\\docs-mcp-server.exe",
             "args": [],
             "env": {
-                "VECTORCAST_DIR": "C:\\path\\to\\vectorcast\\installation"
+                "VECTORCAST_DIR": "{VECTORCAST_DIR}"
             }
         }
     }
 }
 ```
 
-> **Note:** Replace the `command` paths with the absolute path to where you placed the MCP server binaries (e.g. `/opt/vcast-mcp` or `C:\tools\vcast-mcp`). This is **not** your VectorCAST installation directory. On Windows, use `\\` as the path separator in JSON.
+> **Note:** Replace `{VECTORCAST_DIR}` with your VectorCAST installation directory. On Windows, use `\\` as the path separator in JSON.
 
 ### Option B: Use the `claude mcp add` CLI
 
@@ -293,20 +295,20 @@ From your project directory, run one command per server. The `--scope project` f
 ```bash
 # Base server
 claude mcp add --scope project vcast-mcp-server \
-    -- /opt/vcast-mcp/vcast-mcp-server-linux
+    -- {VECTORCAST_DIR}/vcast-mcp-server
 
 # Reqs2x server
 claude mcp add --scope project vcast-reqs2x-mcp-server \
-    -- /opt/vcast-mcp/reqs2x-mcp-server-linux
+    -- {VECTORCAST_DIR}/reqs2x-mcp-server
 
 # Docs server (set VECTORCAST_DIR via --env)
 claude mcp add --scope project \
-    --env VECTORCAST_DIR=/path/to/vectorcast/installation \
+    --env VECTORCAST_DIR={VECTORCAST_DIR} \
     vcast-docs-mcp-server \
-    -- /opt/vcast-mcp/docs-mcp-server-linux
+    -- {VECTORCAST_DIR}/docs-mcp-server
 ```
 
-On Windows, substitute the `.exe` paths (e.g. `C:\tools\vcast-mcp\vcast-mcp-server-windows.exe`). Pass additional environment variables (such as `VCAST_MCP_BACKEND=vcastqt`) by repeating `--env KEY=value`.
+On Windows, substitute the `.exe` paths (e.g. `C:\VectorCAST\vcast-mcp-server.exe`). Pass additional environment variables (such as `VCAST_MCP_BACKEND=vcastqt`) by repeating `--env KEY=value`.
 
 > **Configuration scopes.** `--scope project` stores the server in `.mcp.json` in the project root and is the right choice for sharing with a team. `--scope local` (the default) keeps it private to you for the current project, and `--scope user` makes it available across all of your projects. See [Environment Variables](#environment-variables) for the full list of variables each server accepts.
 
@@ -369,7 +371,7 @@ To load a server's tools upfront, add `"alwaysLoad": true` to its entry in `.mcp
 ```jsonc
 "vcast-mcp-server": {
     "type": "stdio",
-    "command": "/opt/vcast-mcp/vcast-mcp-server-linux",
+    "command": "{VECTORCAST_DIR}/vcast-mcp-server",
     "args": [],
     "alwaysLoad": true
 }
@@ -406,34 +408,31 @@ Create a file `.codex/config.toml` in your project (or add the `[mcp_servers.*]`
 # .codex/config.toml
 
 [mcp_servers.vcast-mcp-server]
-command = "/opt/vcast-mcp/vcast-mcp-server-linux"
-cwd = "/opt/vcast-mcp"
-env = { VECTORCAST_DIR = "/path/to/vectorcast/installation" }
+command = "{VECTORCAST_DIR}/vcast-mcp-server"
+env = { VECTORCAST_DIR = "{VECTORCAST_DIR}" }
 enabled = true
 required = true
 startup_timeout_sec = 120
 tool_timeout_sec = 120
 
 [mcp_servers.vcast-reqs2x-mcp-server]
-command = "/opt/vcast-mcp/reqs2x-mcp-server-linux"
-cwd = "/opt/vcast-mcp"
-env = { VECTORCAST_DIR = "/path/to/vectorcast/installation" }
+command = "{VECTORCAST_DIR}/reqs2x-mcp-server"
+env = { VECTORCAST_DIR = "{VECTORCAST_DIR}" }
 enabled = true
 required = true
 startup_timeout_sec = 120
 tool_timeout_sec = 120
 
 [mcp_servers.vcast-docs-mcp-server]
-command = "/opt/vcast-mcp/docs-mcp-server-linux"
-cwd = "/opt/vcast-mcp"
-env = { VECTORCAST_DIR = "/path/to/vectorcast/installation" }
+command = "{VECTORCAST_DIR}/docs-mcp-server"
+env = { VECTORCAST_DIR = "{VECTORCAST_DIR}" }
 enabled = true
 required = true
 startup_timeout_sec = 120
 tool_timeout_sec = 120
 ```
 
-On Windows, point `command` at the `.exe` binaries (e.g. `C:\\tools\\vcast-mcp\\vcast-mcp-server-windows.exe`) and set `cwd` accordingly. Each `[mcp_servers.<name>]` header names the server; use whatever identifiers you like, but keep them consistent if you reference them elsewhere.
+Replace `{VECTORCAST_DIR}` with your VectorCAST installation directory. On Windows, point `command` at the `.exe` files (e.g. `C:\\VectorCAST\\vcast-mcp-server.exe`). Each `[mcp_servers.<name>]` header names the server; use whatever identifiers you like, but keep them consistent if you reference them elsewhere.
 
 > **Set `VECTORCAST_DIR` explicitly.** Codex does **not** reliably inherit environment variables from your shell, so set `VECTORCAST_DIR` in the `env` table of each server entry. It is strictly required by the Docs server; setting it on the Base and Reqs2x entries as well is harmless and keeps the configuration uniform.
 
@@ -475,7 +474,7 @@ The rest of this guide — the reference workflows, tool reference, and troubles
 
 **Claude Code:** Run `claude mcp list` to see the configured servers and their connection status, or `claude mcp get <server-name>` for details on a single server. Inside a session, the `/mcp` command shows live connection status and lets you reconnect.
 
-Common issues across hosts are incorrect binary paths, missing execute permissions on Linux, `clicast` not being on `PATH`, or (in Codex) timeouts set too low — see [Configuring Codex (VS Code)](#configuring-codex-vs-code).
+Common issues across hosts are incorrect server paths, missing execute permissions on Linux (demo release bundle), `clicast` not being on `PATH`, or (in Codex) timeouts set too low — see [Configuring Codex (VS Code)](#configuring-codex-vs-code).
 
 ## Your First Interaction
 
@@ -1583,7 +1582,7 @@ System testing (VectorCAST/QA): the agent can add a Cover environment to a Manag
 
 Set up, change, build, run and read a VectorCAST/Manage (.vcm) project: compilers, test suites, groups and environments, settings, builds and executions, system tests, status and reports, and imported results.
 
-- Parameters: `action` (string, required, one of `create|add_compiler|import_environment|set_coverage_type|set_config|set_base_dir|set_process_environment|set_workspace|apply_instrumentation|set_system_test_template|add|remove|delete|delete_all|rename|duplicate|set_enabled|migrate_to_workspace|reimport|apply_changes|import_result|remove_imported_result|build|execute|build_execute|clean|refresh|clicast_args|execute_system_tests|status|report|system_tests_status|change_impact_report|file_list_report|list|list_data_sources|build_directory|list_system_test_templates|export_result`); `project` (required), plus optional `level`, `env`, `group`, `ignore_levels`, `name`, `value`, `path`, `arguments`, `build`, `report`, `import_options`, `system_tests`, `user_decisions`
+- Parameters: `action` (string, required, one of `create|add_compiler|import_environment|set_coverage_type|set_config|set_base_dir|set_process_environment|set_workspace|apply_instrumentation|set_system_test_template|add|remove|delete|delete_all|rename|duplicate|set_enabled|migrate_to_workspace|reimport|apply_changes|import_result|remove_imported_result|set_imported_result_enabled|build|execute|build_execute|clean|refresh|clicast_args|execute_system_tests|status|report|system_tests_status|change_impact_report|file_list_report|list|list_data_sources|build_directory|list_system_test_templates|export_result`); `project` (required), plus optional `level`, `env`, `group`, `ignore_levels`, `name`, `value`, `path`, `arguments`, `build`, `report`, `import_options`, `system_tests`, `user_decisions`
 - Backend: clicast, vcastqt
 
 **`manage_project_guidance`**
