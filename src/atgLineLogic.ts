@@ -4,6 +4,9 @@
 // editor decorations and the panel webview, and it can be unit tested without
 // an extension host.
 
+/** Outcome of the decision on the target line; "" lets ATG choose. */
+export type TruthValue = "True" | "False" | "";
+
 export type VariableGroup = "parameter" | "global" | "local" | "unknown";
 
 export interface VariableInfo {
@@ -121,7 +124,7 @@ export function resolvePathFromLine(
     while (cursor >= 0 && /\s/.test(line[cursor])) cursor--;
 
     const identifierEnd = cursor + 1;
-    while (cursor >= 0 && /[a-zA-Z0-9_]/.test(line[cursor])) cursor--;
+    while (cursor >= 0 && /\w/.test(line[cursor])) cursor--;
     cursor++;
 
     if (cursor < identifierEnd) {
@@ -142,10 +145,12 @@ export function resolvePathFromLine(
  */
 export function isDecisionLineText(text: string): boolean {
   const trimmed = text.trimStart();
+  // A ternary: a "?" with a ":" somewhere after it
+  const questionMark = trimmed.indexOf("?");
   return (
     /^(}\s*)?(if|else\s+if|while|for|switch)\s*\(/.test(trimmed) ||
     /}\s*while\s*\(/.test(trimmed) ||
-    /\?\s*.*\s*:/.test(trimmed)
+    (questionMark !== -1 && trimmed.includes(":", questionMark + 1))
   );
 }
 
@@ -157,8 +162,8 @@ export function getDefaultIndexFromLineText(
   lineText: string,
   fullPath: string
 ): string {
-  const escaped = fullPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`${escaped}\\s*\\[\\s*([^\\]]+?)\\s*\\]`);
+  const escaped = fullPath.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const regex = new RegExp(String.raw`${escaped}\s*\[\s*([^\]]+?)\s*\]`);
   const match = regex.exec(lineText);
   return match ? match[1].trim() : "";
 }
@@ -269,7 +274,7 @@ export function computeClickableTokens(
 
       const fullPath = resolvePathFromLine(line, col, name);
       const info = lookupPath(lookup, fullPath);
-      if (info && info.kind === "struct") continue; // by-value struct: not assignable
+      if (info?.kind === "struct") continue; // by-value struct: not assignable
 
       const before = line.substring(0, col).trimEnd();
       const isFieldAccess = before.endsWith("->") || before.endsWith(".");

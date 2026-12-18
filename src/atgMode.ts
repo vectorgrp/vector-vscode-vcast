@@ -5,14 +5,16 @@ import {
   getCoverageDataForFile,
   getGlobalCoverageData,
 } from "./vcastTestInterface";
-import { loadATGLineTest } from "./vcastUtilities";
-import { getVcastInterfaceCommandForVariableInfo } from "./vcastUtilities";
+import {
+  getVcastInterfaceCommandForVariableInfo,
+  loadATGLineTest,
+} from "./vcastUtilities";
 import { getJsonDataFromTestInterface } from "./vcastCommandRunner";
 import {
   atgAvailable,
-  atgLLMPathsAvailable,
   clicastCommandToUse,
   globalTestInterfacePath,
+  isATGLLMPathsAvailable,
   vPythonCommandToUse,
 } from "./vcastInstallation";
 import { performLLMProviderUsableCheck } from "./requirements/llmProvider";
@@ -23,6 +25,7 @@ import {
   ClickableToken,
   KnownVariable,
   SelectedVariable,
+  TruthValue,
   VariableInfo,
   buildLookupFromNodes,
   buildVariableValues,
@@ -36,8 +39,8 @@ import {
   lookupPath,
 } from "./atgLineLogic";
 
-const path = require("path");
-const fs = require("fs");
+const path = require("node:path");
+const fs = require("node:fs");
 
 export const ATG_MODE_ACTIVE_CONTEXT = "vectorcastTestExplorer.atgModeActive";
 
@@ -48,7 +51,7 @@ export interface ATGPanelState {
   functionName: string;
   enviroName: string;
   targetLine: number;
-  truthValue: "True" | "False" | "";
+  truthValue: TruthValue;
   isDecision: boolean;
   funcStartLine: number;
   funcEndLine: number;
@@ -75,7 +78,7 @@ export class ATGModeManager {
   isActive = false;
   filePath = "";
   targetLine = 0;
-  truthValue: "True" | "False" | "" = "";
+  truthValue: TruthValue = "";
   targetIsDecision = false;
   funcStartLine = 0;
   funcEndLine = 0;
@@ -121,7 +124,7 @@ export class ATGModeManager {
 
     // The line test needs ATG's LLM_PATHS option, which older ATG builds do
     // not have. The context menu is gated on this too.
-    if (!atgLLMPathsAvailable) {
+    if (!isATGLLMPathsAvailable()) {
       vscode.window.showWarningMessage(
         "ATG Test for Line is not available: this version of 'atg' does not support LLM_PATHS."
       );
@@ -222,10 +225,10 @@ export class ATGModeManager {
     );
     this.updateStatusBar();
     this.statusBarItem.show();
-    this.disposables.push(this.statusBarItem);
-
-    // Mouse click detection on decorated ranges
     this.disposables.push(
+      this.statusBarItem,
+
+      // Mouse click detection on decorated ranges
       vscode.window.onDidChangeTextEditorSelection((event) => {
         if (
           !this.isActive ||
@@ -252,18 +255,14 @@ export class ATGModeManager {
             return;
           }
         }
-      })
-    );
+      }),
 
-    // Re-apply decorations when the file is (re)opened in another editor
-    this.disposables.push(
+      // Re-apply decorations when the file is (re)opened in another editor
       vscode.window.onDidChangeVisibleTextEditors(() => {
         if (this.isActive) this.rebuildDecorations();
-      })
-    );
+      }),
 
-    // Keep tokens / preview in sync if the user edits the file meanwhile
-    this.disposables.push(
+      // Keep tokens / preview in sync if the user edits the file meanwhile
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (!this.isActive || event.document.uri.fsPath !== this.filePath)
           return;
@@ -372,7 +371,7 @@ export class ATGModeManager {
     if (this.selectedVars.has(fullPath)) return;
 
     const info = lookupPath(this.variableLookup, fullPath);
-    if (info && info.kind === "struct") return; // by-value struct, not assignable
+    if (info?.kind === "struct") return; // by-value struct, not assignable
 
     // Detect array: trust kind from lookup, but also check if the variable is
     // subscripted on the clicked line (handles missing / not yet loaded types)
@@ -459,7 +458,7 @@ export class ATGModeManager {
     return true;
   }
 
-  setTruthValue(value: "True" | "False" | "") {
+  setTruthValue(value: TruthValue) {
     this.truthValue = value;
     this.updateStatusBar();
     this.panelView?.notifyStateChanged();
@@ -751,7 +750,7 @@ export class ATGModeManager {
   private getEnviroPath(): string | null {
     const coverageData = getGlobalCoverageData();
     const fileData = coverageData.get(this.filePath);
-    if (fileData && fileData.enviroList) {
+    if (fileData?.enviroList) {
       const paths = Array.from(fileData.enviroList.keys());
       return paths[0] || null;
     }
@@ -764,9 +763,9 @@ export class ATGModeManager {
     const options = JSON.stringify({
       sourceFile: this.filePath,
       targetLine: this.targetLine,
-    }).replaceAll('"', '\\"');
+    }).replaceAll('"', String.raw`\"`);
     const commandToRun = `${vPythonCommandToUse} ${globalTestInterfacePath}  --mode=getLocalVariables --clicast=${clicastCommandToUse} --path=${enviroPath} --options="${options}"`;
-    const { exec } = require("child_process");
+    const { exec } = require("node:child_process");
     const requestedFor = this.filePath;
     exec(
       commandToRun,
@@ -821,8 +820,8 @@ export class ATGLinePanelViewProvider implements vscode.WebviewViewProvider {
   private revealedAt = 0;
 
   constructor(
-    private manager: ATGModeManager,
-    private context: vscode.ExtensionContext
+    private readonly manager: ATGModeManager,
+    private readonly context: vscode.ExtensionContext
   ) {}
 
   resolveWebviewView(

@@ -61,6 +61,7 @@ import {
   vcastTestItem,
 } from "./testPane";
 import { tempScriptCache } from "./vcastTestInterface";
+import { TruthValue } from "./atgLineLogic";
 
 const fs = require("fs");
 const os = require("os");
@@ -461,7 +462,7 @@ export function getVcastInterfaceCommandForMCDC(
   optionsDict["lineNumber"] = lineNumber;
   const jsonOptions: string = JSON.stringify(optionsDict).replaceAll(
     '"',
-    '\\"'
+    String.raw`\"`
   );
   const testArgument = `--options="${jsonOptions}"`;
   return `${commandToRun} ${testArgument}`;
@@ -478,7 +479,7 @@ export function getVcastInterfaceCommandForVariableInfo(
   optionsDict["functionName"] = functionName;
   const jsonOptions: string = JSON.stringify(optionsDict).replaceAll(
     '"',
-    '\\"'
+    String.raw`\"`
   );
   const testArgument = `--options="${jsonOptions}"`;
   return `${commandToRun} ${testArgument}`;
@@ -902,7 +903,7 @@ export async function loadATGLineTest(
   lineNumber: number,
   enviroPath: string,
   variableValues: any,
-  truthValue: "True" | "False" | "" = ""
+  truthValue: TruthValue = ""
 ): Promise<void> {
   const enclosingDirectory = path.dirname(enviroPath);
   const timeStamp = Date.now().toString();
@@ -921,7 +922,7 @@ export async function loadATGLineTest(
     );
 
     const testItem = findTestItemByLabel(
-      new RegExp(`ATG-.*-LINE-${lineNumber}\\b`)
+      new RegExp(String.raw`ATG-.*-LINE-${lineNumber}\b`)
     );
     if (testItem) {
       vscode.commands.executeCommand("vscode.revealTestInExplorer", testItem);
@@ -950,7 +951,7 @@ export function getATGLineTestCommand(
   lineNumber: number,
   enviroPath: string,
   variableValues: any,
-  truthValue: "True" | "False" | "" = "",
+  truthValue: TruthValue = "",
   sourceFile: string = ""
 ): ATGLineTestCommand {
   const varValueCommand = buildVarStringSimple(variableValues);

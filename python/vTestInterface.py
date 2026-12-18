@@ -1775,7 +1775,7 @@ def getLocalVariablesFromClangd(sourceDir, sourceFile, targetLine, callableNames
             # Find all member access chains (e.g., zzz->f->g) and individual variables
             # Pattern: identifier (-> or .) identifier (-> or .) ...
             chain_pattern = re.compile(
-                r"\b([a-zA-Z_]\w*)\b" r"((?:\s*(?:->|\.)\s*[a-zA-Z_]\w*)*)"
+                r"\b([a-zA-Z_]\w*)\b((?:\s*(?:->|\.)\s*[a-zA-Z_]\w*)*)"
             )
 
             seen_vars = set()

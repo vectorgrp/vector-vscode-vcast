@@ -1,6 +1,7 @@
 // This module contains all interactions with a VectorCAST environment via clicast or vcastqt
 
 import * as vscode from "vscode";
+import { TruthValue } from "./atgLineLogic";
 
 import { execSync, spawn } from "child_process";
 
@@ -1153,7 +1154,7 @@ export async function getATGLineTest(
   tstScriptPath: string,
   enviroPath: string,
   variableValues: any,
-  truthValue: "True" | "False" | "" = "",
+  truthValue: TruthValue = "",
   sourceFile: string = ""
 ): Promise<void> {
   // Defense in depth: the context menu is gated on atgAvailable and

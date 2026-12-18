@@ -30,11 +30,6 @@ export enum vcastCommandType {
   getWorkspaceEnviroData = "getWorkspaceEnviroData",
 }
 
-export interface atgLineClientRequestType extends clientRequestType {
-  tstScriptPath?: string;
-  lineNumber?: number;
-}
-
 export interface mcdcClientRequestType extends clientRequestType {
   unitName?: string;
   lineNumber?: number;

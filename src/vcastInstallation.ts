@@ -51,7 +51,6 @@ if (process.platform == "linux") {
 
 export let globalTestInterfacePath: string | undefined = undefined;
 export let globalMCDCReportPath: string | undefined = undefined;
-export let globalATGLineLoaderPath: string | undefined = undefined;
 let globalEnviroDataServerPath: string;
 
 export function getGlobalEnviroDataServerPath() {
@@ -70,7 +69,11 @@ export let atgAvailable: boolean = false;
 
 // The "ATG Test for Line" feature drives ATG through its LLM_PATHS option,
 // which older ATG builds do not have at all. Set by checkForATGLLMPaths().
-export let atgLLMPathsAvailable = false;
+let atgLLMPathsAvailable = false;
+
+export function isATGLLMPathsAvailable() {
+  return atgLLMPathsAvailable;
+}
 
 // this is set to true if the clicast version supports server mode
 let enviroDataServerAvailable: boolean = false;
@@ -97,14 +100,6 @@ export function initializeInstallerFiles(context: vscode.ExtensionContext) {
   if (fs.existsSync(pathToMCDCReport)) {
     vectorMessage("Found mcdcReport here: " + pathToMCDCReport);
     globalMCDCReportPath = `${pathToMCDCReport}`;
-  }
-
-  const pathToATGLineLoader = context.asAbsolutePath(
-    "./python/atgLineLoader.py"
-  );
-  if (fs.existsSync(pathToATGLineLoader)) {
-    void vectorMessage("Found atgLineLoader here: " + pathToATGLineLoader);
-    globalATGLineLoaderPath = `${pathToATGLineLoader}`;
   }
 
   const pathToEnviroDataServer = context.asAbsolutePath(

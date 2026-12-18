@@ -69,10 +69,10 @@
     preproc: "pp", func: "fn", type: "ty",
   };
 
-  const TWO_CHAR_OPERATORS = [
+  const TWO_CHAR_OPERATORS = new Set([
     "->", "::", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||",
     "+=", "-=", "*=", "/=", "++", "--",
-  ];
+  ]);
   const ONE_CHAR_OPERATORS = "+-*/%&|^~!<>=?:.";
   const OPEN_BRACKETS = "([{";
   const CLOSE_BRACKETS = ")]}";
@@ -101,9 +101,84 @@
     return /[a-zA-Z_]/.test(text[after] || "");
   }
 
+  // End of the string or character literal that starts at text[start]: after
+  // its closing quote, or the end of the line when it has none.
+  function stringEnd(text, start) {
+    const quote = text[start];
+    let scan = start + 1;
+    while (scan < text.length) {
+      if (text[scan] === "\\" && scan + 1 < text.length) {
+        scan += 2;
+        continue;
+      }
+      if (text[scan] === quote) return scan + 1;
+      scan++;
+    }
+    return scan;
+  }
+
+  function scanWhile(text, start, pattern) {
+    let scan = start;
+    while (scan < text.length && pattern.test(text[scan])) scan++;
+    return scan;
+  }
+
+  // Token type of the word text[start, end).
+  function classifyWord(text, word, start, end, previousWord) {
+    if (CONTROL_KEYWORDS.has(word)) return "keyword";
+    if (TYPE_KEYWORDS.has(word)) return "typekw";
+
+    // Heuristics for plain identifiers: call, type, or variable-ish.
+    const nextIndex = nextNonSpace(text, end);
+    if (previousWord !== null && TYPE_INTRODUCERS.has(previousWord)) {
+      return "type"; // struct Foo
+    }
+    if (text.slice(nextIndex, nextIndex + 2) === "::") return "type"; // Foo::bar
+    if ((text[nextIndex] || "") === "(") return "func"; // foo(
+    if (looksLikeDeclarationType(text, start, nextIndex)) {
+      return "type"; // OrderType* Order / MyType value
+    }
+    return "ident";
+  }
+
+  // The token at text[start] that is not a comment: its type and end, and in
+  // "word" what tokenizeLine keeps as the previous word after it (the word
+  // itself, null to forget it, undefined to keep the one it has).
+  function scanToken(text, start, previousWord) {
+    const character = text[start];
+    if (character === '"' || character === "'") {
+      return { type: "string", end: stringEnd(text, start) };
+    }
+    if (/\s/.test(character)) {
+      return { type: "whitespace", end: scanWhile(text, start, /\s/) };
+    }
+    if (/\d/.test(character)) {
+      return {
+        type: "number",
+        end: scanWhile(text, start, /[0-9a-fA-FxXuUlL.]/),
+      };
+    }
+    if (/[a-zA-Z_]/.test(character)) {
+      const end = scanWhile(text, start, /\w/);
+      const word = text.slice(start, end);
+      return {
+        type: classifyWord(text, word, start, end, previousWord),
+        end,
+        word,
+      };
+    }
+    if (TWO_CHAR_OPERATORS.has(text.slice(start, start + 2))) {
+      return { type: "operator", end: start + 2 };
+    }
+    return {
+      type: ONE_CHAR_OPERATORS.includes(character) ? "operator" : "punctuation",
+      end: start + 1,
+      word: null,
+    };
+  }
+
   function tokenizeLine(text, inBlockComment) {
     const tokens = [];
-    let position = 0;
     const pushToken = (type, start, end) =>
       tokens.push({ type, col: start, text: text.slice(start, end) });
 
@@ -115,11 +190,16 @@
       return { tokens, inBlockComment: false };
     }
 
+    let position = 0;
     let previousWord = null; // last identifier/keyword token text, for "struct Foo"
 
     while (position < text.length) {
-      if (inBlockComment) {
-        const commentEnd = text.indexOf("*/", position);
+      const twoCharacters = text.slice(position, position + 2);
+
+      // A block comment, still open from an earlier line or starting here
+      if (inBlockComment || twoCharacters === "/*") {
+        const bodyStart = inBlockComment ? position : position + 2;
+        const commentEnd = text.indexOf("*/", bodyStart);
         if (commentEnd === -1) {
           pushToken("comment", position, text.length);
           return { tokens, inBlockComment: true };
@@ -129,97 +209,15 @@
         inBlockComment = false;
         continue;
       }
-      const character = text[position];
-      const twoCharacters = text.slice(position, position + 2);
-
       if (twoCharacters === "//") {
         pushToken("comment", position, text.length);
         return { tokens, inBlockComment: false };
       }
-      if (twoCharacters === "/*") {
-        const commentEnd = text.indexOf("*/", position + 2);
-        if (commentEnd === -1) {
-          pushToken("comment", position, text.length);
-          return { tokens, inBlockComment: true };
-        }
-        pushToken("comment", position, commentEnd + 2);
-        position = commentEnd + 2;
-        continue;
-      }
-      if (character === '"' || character === "'") {
-        let scan = position + 1;
-        while (scan < text.length) {
-          if (text[scan] === "\\" && scan + 1 < text.length) {
-            scan += 2;
-            continue;
-          }
-          if (text[scan] === character) {
-            scan++;
-            break;
-          }
-          scan++;
-        }
-        pushToken("string", position, scan);
-        position = scan;
-        continue;
-      }
-      if (/\s/.test(character)) {
-        let scan = position;
-        while (scan < text.length && /\s/.test(text[scan])) scan++;
-        pushToken("whitespace", position, scan);
-        position = scan;
-        continue;
-      }
-      if (/[0-9]/.test(character)) {
-        let scan = position;
-        while (scan < text.length && /[0-9a-fA-FxXuUlL.]/.test(text[scan])) scan++;
-        pushToken("number", position, scan);
-        position = scan;
-        continue;
-      }
-      if (/[a-zA-Z_]/.test(character)) {
-        let scan = position;
-        while (scan < text.length && /[a-zA-Z0-9_]/.test(text[scan])) scan++;
-        const word = text.slice(position, scan);
-        let tokenType;
-        if (CONTROL_KEYWORDS.has(word)) {
-          tokenType = "keyword";
-        } else if (TYPE_KEYWORDS.has(word)) {
-          tokenType = "typekw";
-        } else {
-          // Heuristics for plain identifiers: call, type, or variable-ish.
-          const nextIndex = nextNonSpace(text, scan);
-          const nextCharacter = text[nextIndex] || "";
-          const nextTwoCharacters = text.slice(nextIndex, nextIndex + 2);
-          if (previousWord !== null && TYPE_INTRODUCERS.has(previousWord)) {
-            tokenType = "type"; // struct Foo
-          } else if (nextTwoCharacters === "::") {
-            tokenType = "type"; // Foo::bar
-          } else if (nextCharacter === "(") {
-            tokenType = "func"; // foo(
-          } else if (looksLikeDeclarationType(text, position, nextIndex)) {
-            tokenType = "type"; // OrderType* Order / MyType value
-          } else {
-            tokenType = "ident";
-          }
-        }
-        pushToken(tokenType, position, scan);
-        previousWord = word;
-        position = scan;
-        continue;
-      }
-      if (TWO_CHAR_OPERATORS.includes(twoCharacters)) {
-        pushToken("operator", position, position + 2);
-        position += 2;
-        continue;
-      }
-      if (ONE_CHAR_OPERATORS.includes(character)) {
-        pushToken("operator", position, position + 1);
-      } else {
-        pushToken("punctuation", position, position + 1);
-      }
-      if (!/\s/.test(character)) previousWord = null;
-      position++;
+
+      const token = scanToken(text, position, previousWord);
+      pushToken(token.type, position, token.end);
+      if (token.word !== undefined) previousWord = token.word;
+      position = token.end;
     }
     return { tokens, inBlockComment };
   }
@@ -231,7 +229,7 @@
   function showTooltip(anchor, html, options) {
     const tooltip = elements.tooltip;
     tooltip.innerHTML = html;
-    tooltip.classList.toggle("warn", !!(options && options.warn));
+    tooltip.classList.toggle("warn", !!options?.warn);
     tooltip.hidden = false;
     const anchorRect = anchor.getBoundingClientRect();
     const tooltipWidth = tooltip.offsetWidth;
@@ -248,7 +246,7 @@
       clearTimeout(tooltipTimer);
       tooltipTimer = null;
     }
-    if (options && options.autoHide) {
+    if (options?.autoHide) {
       tooltipTimer = setTimeout(hideTooltip, options.autoHide);
     }
   }
@@ -293,7 +291,7 @@
     const parts = [];
     if (state.enviroName) parts.push(state.enviroName);
     parts.push(`${constraintCount} constraint${constraintCount === 1 ? "" : "s"}`);
-    if (state.targetable && state.targetable.length === 0) {
+    if (state.targetable?.length === 0) {
       parts.push("no coverage data: any line can be targeted");
     }
     elements.footerInfo.textContent = parts.join("  ·  ");
@@ -491,7 +489,8 @@
     variables.forEach((variable, position) => {
       seenPaths.add(variable.path);
       let card = existingCards.get(variable.path);
-      if (!card || card.dataset.sig !== cardSignature(variable)) {
+      // cardSignature returns a string, so a missing card counts as changed
+      if (card?.dataset.sig !== cardSignature(variable)) {
         const freshCard = buildCard(variable);
         if (card) card.replaceWith(freshCard);
         else elements.variableList.appendChild(freshCard);
@@ -913,7 +912,7 @@
   document.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
-      if (state && state.isActive) postToExtension({ command: "fetchTest" });
+      if (state?.isActive) postToExtension({ command: "fetchTest" });
     }
   });
 
@@ -1006,7 +1005,7 @@
   // ─── Render entry point ────────────────────────────────────────
 
   function render() {
-    if (!state || !state.isActive) {
+    if (!state?.isActive) {
       elements.app.hidden = true;
       elements.inactive.hidden = false;
       codeKey = "";

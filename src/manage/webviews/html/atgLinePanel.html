@@ -40,7 +40,7 @@
         <div class="code" id="code" tabindex="0"></div>
       </section>
 
-      <div class="splitter" id="splitter" role="separator" aria-label="Resize panes" title="Drag to resize"></div>
+      <hr class="splitter" id="splitter" aria-label="Resize panes" title="Drag to resize" />
 
       <aside class="side" aria-label="Constraints">
         <div class="pane-title">
@@ -50,11 +50,11 @@
         <div class="side-actions">
           <div class="decision" id="decisionBox" hidden>
             <span class="decision-label" title="Outcome of the condition on the target line">Outcome of the condition</span>
-            <div class="seg" role="group" aria-label="Decision outcome" id="truthSeg">
+            <fieldset class="seg" aria-label="Decision outcome" id="truthSeg">
               <button type="button" data-truth="" class="active" title="Let ATG choose the outcome">Auto</button>
               <button type="button" data-truth="True" title="Reach the line with the condition true">True</button>
               <button type="button" data-truth="False" title="Reach the line with the condition false">False</button>
-            </div>
+            </fieldset>
           </div>
           <div class="vsep" id="actionsSep" hidden></div>
           <div class="action-row">

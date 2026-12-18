@@ -91,8 +91,8 @@ import { createNewCFGFromCompiler } from "./manage/manageSrc/manageUtils";
 const fs = require("fs");
 const path = require("path");
 
-export let allStatementLinesForActiveFile: number[] = [];
-export let allBranchLinesForActiveFile: number[] = [];
+let allStatementLinesForActiveFile: number[] = [];
+let allBranchLinesForActiveFile: number[] = [];
 
 export const vcastEnviroFile = "UNITDATA.VCD";
 
@@ -215,14 +215,14 @@ export type coverageDataType = {
   allBranches: number[];
 };
 
-export interface fileCoverageType {
+export interface FileCoverageType {
   hasCoverage: boolean;
   enviroList: Map<string, coverageDataType>; //key is enviroPath
   selectedEnv?: string | null;
 }
 
 // key is filePath
-let globalCoverageData = new Map<string, fileCoverageType>();
+let globalCoverageData = new Map<string, FileCoverageType>();
 
 /////////////////////////////////////////////////////////////////////
 export function resetCoverageData() {
@@ -476,7 +476,7 @@ export function updateGlobalDataForFile(enviroPath: string, fileList: any[]) {
       allBranches: fileList[fileIndex].allBranches || [],
     };
 
-    let fileData: fileCoverageType | undefined =
+    let fileData: FileCoverageType | undefined =
       globalCoverageData.get(filePath);
 
     // if there is not existing data for this file
@@ -515,7 +515,7 @@ export function removeCoverageDataForEnviro(enviroPath: string) {
   let filePathList: string[] | undefined = enviroFileList.get(enviroPath);
   if (filePathList) {
     for (let filePath of filePathList) {
-      let coverageForFile: fileCoverageType | undefined =
+      let coverageForFile: FileCoverageType | undefined =
         globalCoverageData.get(filePath);
       // if there is coverage data for this file
       if (coverageForFile) {

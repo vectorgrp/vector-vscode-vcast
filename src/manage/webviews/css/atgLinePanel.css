@@ -161,6 +161,12 @@ input:focus-visible,
   overflow: hidden;
   border: 1px solid var(--vscode-button-secondaryBackground);
 }
+/* The decision outcome is a fieldset: drop the browser's fieldset spacing */
+fieldset.seg {
+  margin: 0;
+  padding: 0;
+  min-width: auto;
+}
 
 .seg button {
   background: var(--vscode-button-secondaryBackground);
@@ -321,11 +327,17 @@ input:focus-visible,
   flex: 0 0 var(--code-size);
   min-width: 220px;
   max-width: calc(100% - 300px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .side {
   flex: 1 1 auto;
-  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 .splitter {
@@ -335,6 +347,11 @@ input:focus-visible,
   position: relative;
   z-index: 2;
   transition: background-color 120ms ease-out;
+  /* The splitter is an <hr>: drop the browser's rule styling */
+  border: none;
+  margin: 0;
+  overflow: visible;
+  color: inherit;
 }
 
 .splitter::after {
@@ -369,9 +386,7 @@ body.resizing * {
   .side {
     order: 1;
     flex: 0 0 var(--side-size);
-    min-height: 180px;
     max-height: calc(100% - 140px);
-    min-width: 0;
   }
   .splitter {
     order: 2;
@@ -386,7 +401,6 @@ body.resizing * {
     flex: 1 1 auto;
     min-width: 0;
     max-width: none;
-    min-height: 120px;
     border-right: none;
   }
   .pane-hint {
@@ -436,12 +450,6 @@ body.resizing * {
 }
 
 /* ─── Code preview ───────────────────────────────────────────────── */
-
-.code-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
 
 .code {
   flex: 1;
@@ -622,13 +630,6 @@ body.resizing * {
 
 /* ─── Constraints side pane ──────────────────────────────────────── */
 
-.side {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
 .quick-add {
   position: relative;
   padding: 0 12px 8px;
@@ -742,14 +743,6 @@ body.resizing * {
   min-height: 0;
 }
 
-.var-card {
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-  border-radius: 4px;
-  margin-bottom: 8px;
-  padding: 6px 8px 8px;
-  background: var(--vscode-editorWidget-background, transparent);
-}
-
 .var-card:hover,
 .var-card.cross {
   border-color: var(--vscode-focusBorder);
@@ -799,8 +792,14 @@ body.resizing * {
 .kind-array { color: var(--kind-array); }
 .kind-unknown { color: var(--kind-unknown); }
 
+/* After the .kind-* colours, so that a card's text keeps the inherited colour */
 .var-card {
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
   border-left-width: 3px;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  padding: 6px 8px 8px;
+  background: var(--vscode-editorWidget-background, transparent);
   color: inherit;
 }
 

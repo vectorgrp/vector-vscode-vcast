@@ -295,11 +295,9 @@ export async function activate(context: vscode.ExtensionContext) {
       ATGLinePanelViewProvider.viewId,
       atgPanelProvider,
       { webviewOptions: { retainContextWhenHidden: true } }
-    )
-  );
+    ),
 
-  // ATG Mode: commands
-  context.subscriptions.push(
+    // ATG Mode: commands
     vscode.commands.registerCommand(
       "vectorcastTestExplorer.atgToggleVariable",
       (fullPath: string) => {
@@ -3315,10 +3313,10 @@ async function installPreActivationEventHandlers(
 
       // Context menu passes args as {lineNumber: N} or as [N] depending on source
       let lineNumber: number;
-      if (args && args.lineNumber) {
+      if (args?.lineNumber) {
         lineNumber = args.lineNumber;
       } else if (Array.isArray(args) && args.length > 0) {
-        lineNumber = parseInt(String(args[0]), 10);
+        lineNumber = Number.parseInt(String(args[0]), 10);
       } else {
         lineNumber = activeEditor.selection.active.line + 1;
       }
